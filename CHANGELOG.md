@@ -2,6 +2,43 @@
 
 Each version, newest first.
 
+## 0.2.0 (not released)
+
+The room in 3D beside the grid, and the game's own rooms under it.
+
+- **Grid**, **Grid and 3D** and **3D** at the top (F2 goes from one to the next): the room RQ MOD
+  builds from the layout drawn as the game draws it, with the game's pictures from the player's copy
+  and Rance's figure on the start, by Rance Browser's room view. It is built again after each stroke;
+  a stroke that leaves a layout RQ MOD cannot build keeps the last room built, with the reason under
+  the view. **From above** (north at the top, as on the grid), **Slanted**, or **Map camera** (the
+  game's camera on a quest's map, on the party at the start); the left button turns the view, the
+  right button moves it, the wheel goes closer, a double click goes back. **Cells**, **Markers**,
+  **Walk mesh**, **Rance** and **Moving** (its idle motion). The cell under the mouse in the view is
+  outlined on the grid and named at the top; the cell under the mouse on the grid is ringed in the
+  view. The choices are kept in the settings.
+- The game's pictures are decoded once, at the first room that needs them, and each room built after
+  a stroke loads with copies of them.
+- **A game room under the grid**: one of the game's 10 stock rooms of the skin's tileset (`ew01` to
+  `newsT02`, the rooms 1 to 302), its floor cells read from the player's game files (its walk mesh
+  under each cell's middle, as RQ MOD finds a room's floor), tinted where the layout is solid and
+  outlined over everything, to trace or to compare. It is only drawn, never written into a layout.
+- `--do` takes `view=`, `camera=`, `cells=`, `marks=`, `walk=`, `rance=`, `moving=`, `turn=`,
+  `zoom3d=`, `shadow=`, and prints with `print3d` and `printshadow`; `--selftest` reads the 10 stock
+  rooms of each skin's tileset.
+
+Costs, measured:
+
+- **A still window** draws nothing: 0 ms of CPU in 6 s with the room in 3D. The view draws when
+  something changes, in 0.1 to 0.3 ms, and each frame only while Moving is on.
+- **The view**:
+  - It is made when it is first shown, in 32 to 35 ms; with **Grid** alone it is never made.
+  - A room loads in 14 to 34 ms the first time, Rance's figure with it (the game's model list read
+    once, in 3.5 ms).
+  - A room built after a stroke loads in about 9 ms, with the game's pictures kept (1.0 to 2.9 MB).
+- **Memory**: the view and its first room take 44 to 51 MB, so the editor holds 196 to 207 MB at
+  1280 by 800, and about 250 MB in a window with the game's Cave room.
+- **A game room under the grid**: its cells read in about 2.5 ms the first time it is shown.
+
 ## 0.1.0 (not released)
 
 The window and the grid: a mod's layouts drawn and painted on the game's grid, and checked as RQ MOD

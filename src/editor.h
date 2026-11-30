@@ -173,6 +173,16 @@ struct check {
 /* Builds and checks a layout's text as RQ MOD does at its call (rb3d_layout_check on the game's
  * ReignData.red). */
 void check_text(const char *text, size_t len, const char *name, struct check *out);
+/* The same, the result kept in *keep (rb3d_layout_result_free) for the 3D view to load its room: built
+ * with the builder's calls that keep the game's pictures (check_game), which live as long as the
+ * program. */
+struct rb3d_layout_result;
+void check_text_keep(const char *text, size_t len, const char *name, struct check *out,
+                     struct rb3d_layout_result *keep);
+/* The builder's calls on the game's ReignData.red with its pictures decoded once and kept
+ * (rb3d_layout_game_kept), or NULL without the game. */
+struct rq_layout_game;
+const struct rq_layout_game *check_game(void);
 void check_free(struct check *c);
 
 int run_check(int nfiles, char **files, const char *dir, const char *game_dir, const char *mod, const char *out,
@@ -215,6 +225,9 @@ bool room_name_ok(const char *name);   /* letters, digits, - and _ */
 
 enum tool { TOOL_PAINT, TOOL_HEIGHT, TOOL_START, TOOL_EXIT, TOOL_SPOT, TOOL_WIDE, TOOL_COUNT };
 enum shape { SHAPE_CELL, SHAPE_LINE, SHAPE_BOX, SHAPE_FILL, SHAPE_COUNT };
+/* What the middle of the window shows: the grid, the grid and the 3D view side by side, the 3D view. */
+enum view_mode { VIEW_GRID, VIEW_BOTH, VIEW_3D, VIEW_COUNT };
+extern const char *const view_keys[VIEW_COUNT];     /* "grid", "both", "3d" */
 
 struct ui {
 	bool shot;
@@ -247,7 +260,10 @@ struct ui {
 	float pan_x, pan_y;         /* the grid's middle's offset from the view's middle */
 	bool fit;                   /* fit the grid at the next frame */
 	bool fit_room;              /* frame the room's floor and markers at the next frame */
-	int hover_x, hover_z;       /* the cell under the mouse, or -1 */
+	int hover_x, hover_z;       /* the cell under the mouse (on the grid or in the 3D view), or -1 */
+	int look_x, look_z;         /* the cell under the mouse in the 3D view at the last frame, or -1 */
+	int view;                   /* enum view_mode */
+	int shadow;                 /* the game's stock room drawn under the grid (stock.c), or -1 */
 	int sel_x, sel_z;           /* a cell a problem's click shows, or -1 */
 	unsigned sel_frame;
 	int problem;                /* the problem row clicked, or -1 */
@@ -297,6 +313,28 @@ void grid_center(int x, int z);
  * (x1, z1). True when something changed. */
 bool grid_apply(int tool, int shape, int x0, int z0, int x1, int z1, bool erase);
 
+/* ---- the 3D view (view3d.c) ---- */
+
+/* The newest check's result (NULL: no room), the view's from now on: its room loaded at the view's
+ * next frame, the room shown before it let go then. */
+void view3d_take(struct rb3d_layout_result *r);
+void view3d_panel(void);       /* the view and its controls in the space left */
+bool view3d_animating(void);   /* the view draws each frame (Rance moving) */
+void view3d_load_settings(void);
+/* A --do action of the view's (camera=, cells=, turn=, print3d...): whether key is one; *ok whether
+ * it did something. */
+bool view3d_do(const char *key, const char *val, bool *ok);
+
+/* ---- the game's stock rooms as a shadow under the grid (stock.c) ---- */
+
+#define STOCK_COUNT 10     /* the game's 10 stock layouts, the same cells in each tileset */
+const char *stock_name(int i);    /* "news01" */
+int stock_number(int i);          /* the game's room number, 201 */
+int stock_find(const char *name); /* -1 when none */
+/* The stock room i of a skin's tileset: its floor cells (x + GRID * z), read from the player's game
+ * files once and kept; the floor cells' count, or -1 when the room has no walk mesh. */
+int stock_cells(int skin, int i, const unsigned char **cells);
+
 /* ---- Windows (win.c) ---- */
 
 bool win_exe_dir(char *out, size_t n);
@@ -304,6 +342,7 @@ void win_init(void);
 bool win_relaunch(const char *game_dir);
 bool win_replace(const char *from, const char *to);
 bool win_stat(const char *path, long long *mtime, long long *size);
+double win_memory_mb(void);    /* the program's working set */
 const char *settings_get(const char *key);
 void settings_set(const char *key, const char *value);
 bool win_pick_folder(const char *title, char *out, size_t n);

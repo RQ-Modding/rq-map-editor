@@ -1,6 +1,7 @@
 /* The window: the mod and its rooms on the left, the grid in the middle, the tools and the Lua line
  * on the right, RQ MOD's problems at the bottom; the open layout, its undo and redo, saving, a change
  * on disk, a new room; the --do actions of the unattended runs. */
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,9 +11,12 @@
 #include "system4.h"
 #include "system4/file.h"
 
+#include "rb3d.h"
 #include "editor.h"
 
 struct ui UI;
+const char *const view_keys[VIEW_COUNT] = { "grid", "both", "3d" };
+static const char *const view_titles[VIEW_COUNT] = { "Grid", "Grid and 3D", "3D" };
 
 #define MAX_UNDO 300
 
@@ -53,11 +57,17 @@ static const char *doc_name(void)
 	return UI.rel[0] ? UI.rel : "rooms/room.json";
 }
 
+/* The room built and checked; the result handed to the 3D view, which loads its room when shown. */
 static void doc_check(void)
 {
 	check_free(&UI.check);
-	if (UI.text)
-		check_text(UI.text, strlen(UI.text), doc_name(), &UI.check);
+	if (UI.text) {
+		struct rb3d_layout_result r;
+		check_text_keep(UI.text, strlen(UI.text), doc_name(), &UI.check, &r);
+		view3d_take(&r);
+	} else {
+		view3d_take(NULL);
+	}
 }
 
 /* The document's text from UI.doc. */
@@ -305,7 +315,7 @@ static void guarded(int what)
 /* Whether the window moves on its own: the problem's cell pulsing for its first 90 frames. */
 bool ui_animating(void)
 {
-	return UI.sel_x >= 0 && UI.frame - UI.sel_frame < 90;
+	return (UI.sel_x >= 0 && UI.frame - UI.sel_frame < 90) || view3d_animating();
 }
 
 bool ui_wants_quit(void)
@@ -462,6 +472,36 @@ static void paint_choices(int skin)
 	}
 }
 
+/* The game's stock room of the skin's tileset drawn under the grid, to trace or to compare. */
+static void shadow_choice(int skin)
+{
+	char now[64] = "No game room under the grid";
+	if (UI.shadow >= 0)
+		snprintf(now, sizeof now, "Under it: %s (room %d)", stock_name(UI.shadow), stock_number(UI.shadow));
+	igSetNextItemWidth(-1);
+	if (igBeginCombo("##shadow", now, 0)) {
+		if (igSelectable_Bool("No game room under the grid", UI.shadow < 0, 0, v2(0, 0)))
+			UI.shadow = -1;
+		for (int i = 0; i < STOCK_COUNT; i++) {
+			char label[64];
+			snprintf(label, sizeof label, "%s (room %d)", stock_name(i), stock_number(i));
+			if (igSelectable_Bool(label, UI.shadow == i, 0, v2(0, 0)))
+				UI.shadow = i;
+		}
+		igEndCombo();
+	}
+	igSetItemTooltip("One of the game's 10 stock rooms in this skin's tileset, read from your game's files, its "
+	                 "floor drawn under the grid to trace or to compare. Never written into the layout.");
+	if (UI.shadow >= 0) {
+		const unsigned char *cells;
+		int n = stock_cells(skin, UI.shadow, &cells);
+		if (n < 0)
+			igTextColored(colv(C_WARN), "Your game's files have no walk mesh for it.");
+		else
+			igTextColored(colv(C_FAINT), "%d floor cells, outlined", n);
+	}
+}
+
 static void tools_panel(void)
 {
 	int skin = skin_find(UI.doc.skin);
@@ -475,6 +515,7 @@ static void tools_panel(void)
 	}
 	if (skin < 0)
 		igTextColored(colv(C_BAD), "RQ MOD has no skin \"%s\".", UI.doc.skin);
+	shadow_choice(skin);
 	igSpacing();
 	heading("Tool");
 	for (int t = 0; t < TOOL_COUNT; t++) {
@@ -730,6 +771,23 @@ static void top_bar(void)
 	if (igButton("Fit", v2(0, 0)))
 		UI.fit = true;
 	igSetItemTooltip("The whole grid in the view (Home)");
+	/* what the middle shows */
+	igSameLine(0, S(20));
+	for (int i = 0; i < VIEW_COUNT; i++) {
+		if (i)
+			igSameLine(0, S(2));
+		bool lit = UI.view == i;
+		if (lit)
+			igPushStyleColor_U32(ImGuiCol_Button, col(C_RAISE));
+		if (igButton(view_titles[i], v2(0, 0))) {
+			UI.view = i;
+			if (!UI.shot)
+				settings_set("view", view_keys[i]);
+		}
+		if (lit)
+			igPopStyleColor(1);
+	}
+	igSetItemTooltip("F2: the grid, the grid and the room in 3D, the room in 3D");
 	/* the look, at the right */
 	float w = S(130);
 	igSameLine(igGetWindowWidth() - w - S(12), -1);
@@ -923,6 +981,11 @@ static void keys(void)
 		UI.shape = SHAPE_FILL;
 	if (igIsKeyPressed_Bool(ImGuiKey_Home, false))
 		UI.fit = true;
+	if (igIsKeyPressed_Bool(ImGuiKey_F2, false)) {
+		UI.view = (UI.view + 1) % VIEW_COUNT;
+		if (!UI.shot)
+			settings_set("view", view_keys[UI.view]);
+	}
 }
 
 /* ---- the frame ---- */
@@ -941,6 +1004,11 @@ void ui_init(const char *game_dir, const char *mod_dir, const char *mod, const c
 	UI.zoom = 14;
 	UI.fit = true;
 	UI.hover_x = UI.hover_z = UI.sel_x = UI.sel_z = -1;
+	UI.look_x = UI.look_z = -1;
+	UI.view = VIEW_BOTH;
+	UI.shadow = -1;
+	if (!UI.shot)
+		view3d_load_settings();
 	UI.problem = -1;
 	UI.new_skin = 0;
 	UI.new_starter = START_HALL;
@@ -984,17 +1052,32 @@ void ui_frame(void)
 	igEndChild();
 	igSameLine(0, gap);
 	igBeginGroup();
-	float mid = avail.x - left - right - 2 * gap;
-	igBeginChild_Str("grid", v2(mid, avail.y - bottom - gap), ImGuiChildFlags_Borders,
-	                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-	if (UI.text)
-		grid_draw();
-	else {
+	float mid = avail.x - left - right - 2 * gap, top = avail.y - bottom - gap;
+	int view = UI.text ? UI.view : VIEW_GRID;
+	float gw = view == VIEW_BOTH ? floorf((mid - gap) / 2) : mid;
+	const int flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+	if (view != VIEW_3D) {
+		igBeginChild_Str("grid", v2(gw, top), ImGuiChildFlags_Borders, flags);
+		if (UI.text)
+			grid_draw();
+		else {
+			UI.hover_x = UI.hover_z = -1;
+			igTextColored(colv(C_DIM), UI.mod < 0 ? "Pick a mod on the left, or open a mod's folder."
+			                                      : "Open a room on the left, or make a new one.");
+		}
+		igEndChild();
+	} else {
 		UI.hover_x = UI.hover_z = -1;
-		igTextColored(colv(C_DIM), UI.mod < 0 ? "Pick a mod on the left, or open a mod's folder."
-		                                      : "Open a room on the left, or make a new one.");
 	}
-	igEndChild();
+	if (view != VIEW_GRID) {
+		if (view == VIEW_BOTH)
+			igSameLine(0, gap);
+		igBeginChild_Str("view3d", v2(view == VIEW_BOTH ? mid - gw - gap : mid, top), ImGuiChildFlags_Borders, flags);
+		view3d_panel();
+		igEndChild();
+	} else {
+		UI.look_x = UI.look_z = -1;
+	}
 	igBeginChild_Str("problems_box", v2(mid, bottom), ImGuiChildFlags_Borders, 0);
 	problems_panel();
 	igEndChild();
@@ -1027,6 +1110,31 @@ bool ui_do(const char *a)
 	const char *val = eq ? eq + 1 : "";
 	snprintf(key, sizeof key, "%.*s", eq ? (int)(eq - a) : (int)strlen(a), a);
 	int skin = skin_find(UI.doc.skin);
+	bool ok;
+	if (view3d_do(key, val, &ok))
+		return ok;
+	if (!strcmp(key, "shadow")) {
+		if (!strcmp(val, "none"))
+			return UI.shadow = -1, true;
+		int i = stock_find(val);
+		return i >= 0 ? (UI.shadow = i, true) : false;
+	}
+	if (!strcmp(key, "printshadow")) {
+		/* the shadow's floor cells, a row a line from the north (z 49) as a layout's rows run */
+		const unsigned char *cells;
+		int n = stock_cells(skin, UI.shadow, &cells);
+		printf("shadow %s in %s: %d floor cells\n", UI.shadow >= 0 ? stock_name(UI.shadow) : "none",
+		       skin >= 0 ? skin_name(skin) : "?", n);
+		for (int z = GRID - 1; cells && z >= 0; z--) {
+			char row[GRID + 1];
+			for (int x = 0; x < GRID; x++)
+				row[x] = cells[x + GRID * z] ? '.' : '#';
+			row[GRID] = 0;
+			printf("%2d %s\n", z, row);
+		}
+		fflush(stdout);
+		return n >= 0;
+	}
 	if (!strcmp(key, "tool")) {
 		static const char *const t[TOOL_COUNT] = { "paint", "height", "start", "exit", "spot", "wide" };
 		for (int i = 0; i < TOOL_COUNT; i++)

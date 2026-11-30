@@ -33,11 +33,25 @@ static void rows_from(const struct rb3d_layout_result *r, struct check *out)
 	}
 }
 
-void check_text(const char *text, size_t len, const char *name, struct check *out)
+const struct rq_layout_game *check_game(void)
+{
+	static struct rq_layout_game game;
+	static bool made;
+	if (!made && G.h.red) {
+		rb3d_layout_game_kept(G.h.red, &game);
+		made = true;
+	}
+	return made ? &game : NULL;
+}
+
+static void check_run(const char *text, size_t len, const char *name, struct check *out, struct rb3d_layout_result *keep)
 {
 	struct rb3d_layout_result r;
 	memset(out, 0, sizeof *out);
-	rb3d_layout_check(G.h.red, text, len, name, &r);
+	if (keep)
+		rb3d_layout_check_with(G.h.red, check_game(), text, len, name, &r);
+	else
+		rb3d_layout_check(G.h.red, text, len, name, &r);
 	rows_from(&r, out);
 	out->done = true;
 	out->taken = r.taken;
@@ -56,7 +70,21 @@ void check_text(const char *text, size_t len, const char *name, struct check *ou
 		out->walls = li.walls;
 		out->top = li.top;
 	}
-	rb3d_layout_result_free(&r);
+	if (keep)
+		*keep = r;
+	else
+		rb3d_layout_result_free(&r);
+}
+
+void check_text(const char *text, size_t len, const char *name, struct check *out)
+{
+	check_run(text, len, name, out, NULL);
+}
+
+void check_text_keep(const char *text, size_t len, const char *name, struct check *out,
+                     struct rb3d_layout_result *keep)
+{
+	check_run(text, len, name, out, keep);
 }
 
 void check_free(struct check *c)
@@ -455,6 +483,29 @@ int run_selftest(const char *path)
 	st(grid_apply(TOOL_PAINT, SHAPE_CELL, 0, 49, 0, 49, false), "the north-west corner painted");
 	st(strstr(UI.text, "\"at\": [0, 49]") != NULL, "the rows begin at the corner");
 	st(grid_apply(TOOL_PAINT, SHAPE_CELL, 0, 49, 0, 49, true), "the corner solid again");
+
+	/* the game's stock rooms as a shadow: read from the game's walk meshes, the same cells in each
+	 * built tileset, a natural one's own */
+	Uint64 t0 = SDL_GetPerformanceCounter();
+	const unsigned char *a = NULL, *b = NULL;
+	int ca = skin_find("castle"), mg = skin_find("malgrid");
+	st(stock_cells(ca, stock_find("news01"), &a) == 122, "the shadow news01 (room 201): 122 floor cells");
+	st(a && a[29 + GRID * 36] && a[23 + GRID * 13] && a[36 + GRID * 24] && a[13 + GRID * 29] && !a[26 + GRID * 40],
+	   "news01's exits on its floor (N 29,36, S 23,13, E 36,24, W 13,29)");
+	st(stock_cells(ca, stock_find("ew02"), &a) == 166, "the shadow ew02 (room 2): 166 floor cells");
+	st(stock_cells(ca, stock_find("news03"), &a) == 210, "the shadow news03 (room 203): 210 floor cells");
+	int same = 0, read = 0;
+	for (int i = 0; i < STOCK_COUNT; i++) {
+		int na = stock_cells(ca, i, &a), nb = stock_cells(mg, i, &b);
+		same += na > 0 && na == nb && !memcmp(a, b, GRID * GRID);
+	}
+	st(same == STOCK_COUNT, "the 10 stock rooms: Malgrid's cells the Castle's");
+	for (int s = 0; s < skin_count(); s++)
+		for (int i = 0; i < STOCK_COUNT; i++)
+			read += stock_cells(s, i, &a) > 0;
+	snprintf(line, sizeof line, "the 10 stock rooms of the 13 skins' tilesets read (%d of %d) in %.0f ms", read,
+	         STOCK_COUNT * skin_count(), (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / SDL_GetPerformanceFrequency());
+	st(read == STOCK_COUNT * skin_count(), line);
 
 	free(before);
 	free(painted);

@@ -28,6 +28,10 @@ What it does:
 - it builds and checks the room after each change as RQ MOD does when a mod calls
   `rq.dungeon.room`, with RQ MOD's own builder on the game's files, and lists the problems in RQ
   MOD's words, each marked on its cell; a click on one shows its cell;
+- it draws the room it built in 3D beside the grid, as the game draws it, with Rance on the start:
+  from above, slanted, or by the game's camera on a quest's map;
+- it draws one of the game's own 10 rooms under the grid, from your game's files, to trace or to
+  compare (only drawn, never written into the layout);
 - it writes the file in one layout (the keys in RQ MOD's order, the rows from the first floor row
   to the last, one prop a line), so a file written by hand or by another program opens and is saved
   as the same room;
@@ -52,6 +56,23 @@ mod's layouts; **New room...** makes one in its `rooms` folder from a start, in 
 The grid is in the middle: the mouse wheel zooms on the mouse, the middle button or Space with the
 left button moves the view, Home shows the whole grid. The cell under the mouse is named at the top
 with its height and tile. The problems are under the grid; a click on one shows its cell.
+
+**Grid**, **Grid and 3D** and **3D** at the top (F2 goes from one to the next) choose what the
+middle shows. The 3D view draws the room RQ MOD built from the layout, with the game's own pictures
+from your copy, and builds it again after each stroke; when a stroke leaves a layout RQ MOD cannot
+build, the last room built stays, and the line under the view says why. **From above** looks
+straight down with north at the top, as the grid does; **Slanted** from the south-west; **Map
+camera** as the game's camera on a quest's map, on the party at the start. In the view the left
+button turns it, the right button moves it, the wheel goes closer and a double click goes back.
+**Cells** tints the floor cells (green where the start reaches them, orange where it does not),
+**Markers** shows the start, the exits and the spots, **Walk mesh** where the party can walk,
+**Rance** the party's figure on the start, and **Moving** plays its idle motion. The cell under
+the mouse in the view is outlined on the grid, and the cell under the mouse on the grid ringed in
+the view.
+
+Under the skin, a list puts one of the game's 10 stock rooms of the skin's tileset (`ew01` to
+`newsT02`, the rooms 1 to 302) under the grid: its floor tinted where the layout is solid and
+outlined everywhere, read from your game's files and never written into the layout.
 
 The tools are on the right:
 
@@ -96,11 +117,16 @@ rq-map-editor --selftest FILE
   `brush=solid|floor|TILE`, `newpatch`, `level=0-9|^|>|v|<`, `facing=N|E|S|W`, `side=N|S|E|W`,
   `paint=X,Z[:X,Z]` and `erase=X,Z[:X,Z]` (a press there, or a drag between the two cells),
   `skin=NAME`, `undo`, `redo`, `open=REL`, `problem=N` (its row clicked), `zoom=PIXELS` (a cell's
-  size), `center=X,Z`, `hover=X,Z`, `modal=unsaved|new|changed|about`, `newname=NAME`, and `print`,
-  `printproblems` and `printlua` on stdout. `save` and `new=NAME:SKIN:START` write the mod's files;
-  nothing else is saved. `frame` draws a frame before the actions after it.
-- `--selftest` tries painting, undo, saving and changes on disk on FILE, and builds each start in
-  each skin. FILE must be a copy: it is written.
+  size), `center=X,Z`, `hover=X,Z`, `modal=unsaved|new|changed|about`, `newname=NAME`,
+  `view=grid|both|3d`, `camera=above|slanted|map`, `cells=on|off`, `marks=on|off`, `walk=on|off`,
+  `rance=on|off`, `moving=on|off`, `turn=YAW,PITCH` (degrees), `zoom3d=F`, `shadow=NAME|none`, and
+  `print`, `printproblems`, `printlua`, `print3d` (what the 3D view shows and what it cost) and
+  `printshadow` (the stock room's floor cells, a row a line from the north) on stdout. `save` and
+  `new=NAME:SKIN:START` write the mod's files; nothing else is saved. `frame` draws a frame before
+  the actions after it (the 3D view loads its room as a frame draws it).
+- `--selftest` tries painting, undo, saving and changes on disk on FILE, builds each start in each
+  skin, and reads the game's 10 stock rooms of each skin's tileset. FILE must be a copy: it is
+  written.
 
 The runs that need no one (`--check`, `--format`, `--shot`, `--selftest`) print a failure to the
 console and exit, never with a dialog.
@@ -127,9 +153,9 @@ fixed, install 3.2.0:
 `pacman -U https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libjpeg-turbo-3.2.0-1-any.pkg.tar.zst`.
 
 The editor reads the game through [Rance Browser](https://github.com/RQ-Modding/rance-browser)'s
-readers, the static library `rance_core`, and builds and checks a layout with its 3D library
-`rance_3d`, which carries copies of RQ MOD's layout builder and glTF reader (each kept the same as
-the engine's). Rance Browser and libsys4 are submodules in `subprojects/`; the 3D library needs
+readers, the static library `rance_core`, and builds, checks and draws a layout with its 3D library
+`rance_3d`, which carries copies of RQ MOD's layout builder, glTF reader and 3D renderer (each kept
+the same as the engine's). Rance Browser and libsys4 are submodules in `subprojects/`; the 3D library needs
 cglm, which meson fetches at its first setup (`subprojects/cglm.wrap`, cglm 0.9.7).
 
 The window uses Windows' own fonts: Segoe UI, and Consolas for the Lua line.

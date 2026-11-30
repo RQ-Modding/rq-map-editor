@@ -4,6 +4,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#define PSAPI_VERSION 2   /* GetProcessMemoryInfo from kernel32 */
+#include <psapi.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,6 +115,14 @@ bool win_replace(const char *from, const char *to)
 	free(a);
 	free(b);
 	return ok;
+}
+
+double win_memory_mb(void)
+{
+	PROCESS_MEMORY_COUNTERS m = { .cb = sizeof m };
+	if (!GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof m))
+		return 0;
+	return (double)m.WorkingSetSize / 1048576.0;
 }
 
 bool win_stat(const char *path, long long *mtime, long long *size)

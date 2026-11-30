@@ -286,6 +286,36 @@ static char ramp_way(char c)
 	return c == '^' ? 'N' : c == '>' ? 'E' : c == 'v' ? 'S' : c == '<' ? 'W' : 0;
 }
 
+/* The game's stock room chosen as a shadow: its floor tinted where the layout is solid, its outline
+ * over everything. */
+static void draw_shadow(ImDrawList *dl, int skin)
+{
+	const unsigned char *sh;
+	if (UI.shadow < 0 || stock_cells(skin, UI.shadow, &sh) < 0)
+		return;
+	ImU32 fill = col_a(C_ACCENT, 0.22f), edge = col_a(C_ACCENT_HI, 0.95f);
+	float t = g.cell >= 12 ? S(2) : S(1.5f);
+	for (int z = 0; z < GRID; z++)
+		for (int x = 0; x < GRID; x++) {
+			if (!sh[x + GRID * z])
+				continue;
+			V2 a = cell_min(x, z), b = v2(a.x + g.cell, a.y + g.cell);
+			if (b.x < g.a.x || a.x > g.b.x || b.y < g.a.y || a.y > g.b.y)
+				continue;
+			if (UI.doc.cell[x + GRID * z] == '#')
+				ImDrawList_AddRectFilled(dl, a, b, fill, 0, 0);
+			/* an edge where the next cell is not the room's floor (north is up: z + 1) */
+			if (z == GRID - 1 || !sh[x + GRID * (z + 1)])
+				ImDrawList_AddLine(dl, a, v2(b.x, a.y), edge, t);
+			if (z == 0 || !sh[x + GRID * (z - 1)])
+				ImDrawList_AddLine(dl, v2(a.x, b.y), b, edge, t);
+			if (x == 0 || !sh[x - 1 + GRID * z])
+				ImDrawList_AddLine(dl, a, v2(a.x, b.y), edge, t);
+			if (x == GRID - 1 || !sh[x + 1 + GRID * z])
+				ImDrawList_AddLine(dl, v2(b.x, a.y), b, edge, t);
+		}
+}
+
 static void draw_cells(ImDrawList *dl, int skin)
 {
 	const struct layout *l = &UI.doc;
@@ -608,10 +638,17 @@ void grid_draw(void)
 	ImDrawList_AddRectFilled(dl, g.a, g.b, col(C_CHILD), 0, 0);
 	int skin = skin_find(UI.doc.skin);
 	draw_cells(dl, skin);
+	draw_shadow(dl, skin);
 	draw_marks(dl);
 	draw_problems(dl);
 	if (hx >= 0 || g.stroke)
 		draw_preview(dl, hx, hz);
+	else if (UI.look_x >= 0) {
+		/* the cell under the mouse in the 3D view */
+		V2 a = cell_min(UI.look_x, UI.look_z);
+		ImDrawList_AddRect(dl, v2(a.x - 1, a.y - 1), v2(a.x + g.cell + 1, a.y + g.cell + 1), IM_COL32(0, 0, 0, 200), 0, S(4), 0);
+		ImDrawList_AddRect(dl, a, v2(a.x + g.cell, a.y + g.cell), col(C_ACCENT_HI), 0, S(2), 0);
+	}
 	draw_axes(dl);
 	ImDrawList_PopClipRect(dl);
 }
