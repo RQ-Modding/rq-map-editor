@@ -140,7 +140,22 @@ int skin_floors(int i);
 const char *skin_floor_name(int i, int k);
 const char *skin_floor_pattern(int i, int k);
 int skin_kind(int i);
-const char *skin_title(int i);     /* "Castle" */
+const char *skin_title(int i);     /* "Castle", "Crypt (skins/crypt.json)" */
+/* The mod's own skins come after RQ MOD's: its skin files (a JSON object with "base" and no "cells"
+ * anywhere in its folder), each read as RQ MOD's builder reads one alone (rq_layout_read_skin), its
+ * name its path from the mod's folder. skins_scan gives them (rooms_scan calls it; a file read again
+ * when its time or size changes); skins_generation changes when they do. */
+bool skin_own(int i);
+const char *skin_refused(int i);   /* a skin file RQ MOD refuses: its first error; else NULL */
+int skin_base(int i);              /* RQ MOD's skin whose rules it takes (itself for RQ MOD's) */
+struct rq_layout_skin;
+struct rq_layout_prop_info;
+bool skin_rq(int i, struct rq_layout_skin *s);
+bool skin_prop_rq(int i, int k, struct rq_layout_prop_info *p);
+void skins_scan(const char *dir, int n, const char *const *rels, const long long *mtimes, const long long *sizes);
+int skins_generation(void);
+const char *skins_mod_dir(void);
+double skin_read_ms(int i);  /* a mod skin file: what reading it took, ms */   /* the mod's folder they were read from ("" none) */
 
 /* The starting layouts (starters.c): ours, laid out for any skin. */
 enum starter { START_EMPTY, START_HALL, START_CROSS, START_MAZE, START_COUNT };
@@ -213,6 +228,7 @@ struct room_file {
 	char why[256];      /* why it is not one */
 	char skin[64];
 	long long mtime, size;
+	bool skin_file;     /* a skin file of the mod's own: "base" and no "cells" */
 };
 
 extern struct mod *MODS;

@@ -45,14 +45,25 @@ const struct rq_layout_game *check_game(void)
 	return made ? &game : NULL;
 }
 
+/* --check's file's mod folder (the folder above it with a mod.json), else the open mod's, for a skin
+ * file of the mod's own. */
+static char file_mod_dir[1024];
+
+static const char *mod_folder(void)
+{
+	return file_mod_dir[0] ? file_mod_dir : skins_mod_dir();
+}
+
 static void check_run(const char *text, size_t len, const char *name, struct check *out, struct rb3d_layout_result *keep)
 {
 	struct rb3d_layout_result r;
 	memset(out, 0, sizeof *out);
+	rb3d_layout_mod_folder(mod_folder());
 	if (keep)
 		rb3d_layout_check_with(G.h.red, check_game(), text, len, name, &r);
 	else
 		rb3d_layout_check(G.h.red, text, len, name, &r);
+	rb3d_layout_mod_folder(NULL);
 	rows_from(&r, out);
 	out->done = true;
 	out->taken = r.taken;
@@ -181,7 +192,10 @@ static uint8_t *built_bytes(const char *text, const char *name, size_t *size)
 	struct rb3d_layout_result r;
 	uint8_t *out = NULL;
 	*size = 0;
-	if (rb3d_layout_check(G.h.red, text, strlen(text), name, &r) && r.layout) {
+	rb3d_layout_mod_folder(mod_folder());
+	bool ok = rb3d_layout_check(G.h.red, text, strlen(text), name, &r);
+	rb3d_layout_mod_folder(NULL);
+	if (ok && r.layout) {
 		size_t n = 0;
 		const uint8_t *b = rq_layout_glb(r.layout, &n);
 		out = xmalloc(n ? n : 1);
@@ -260,6 +274,8 @@ int run_check(int nfiles, char **files, const char *dir, const char *game_dir, c
 			continue;
 		}
 		struct check c;
+		if (!rb3d_mod_folder_of(names[i], file_mod_dir, sizeof file_mod_dir, NULL, 0))
+			file_mod_dir[0] = 0;
 		check_text(text, len, name, &c);
 		char *mine = NULL, rwhy[256] = "";
 		bool stable = editor_layout(text, &mine, rwhy, sizeof rwhy);
@@ -315,6 +331,7 @@ int run_check(int nfiles, char **files, const char *dir, const char *game_dir, c
 		free(text);
 		check_free(&c);
 	}
+	file_mod_dir[0] = 0;
 	printf("%d layouts: %d taken, %d refused%s, %d not checked or not read back the same%s\n", taken + refused + failed,
 	       taken, refused, strict ? " (a note too, with --strict)" : "", failed,
 	       skipped ? "; other .json files left out" : "");

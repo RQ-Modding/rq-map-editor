@@ -11,10 +11,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "system4.h"
 #include "system4/file.h"
 
+#include "rb3d.h"
 #include "rq_layout.h"
 #include "editor.h"
 
@@ -24,32 +26,184 @@ const char *const KEY_NAMES[K_COUNT] = {
 	"spots", "wide",
 };
 
-/* ---- the skins ---- */
+/* ---- the skins: RQ MOD's, then the mod's skin files ---- */
+
+#define MAX_MOD_SKINS 32
+static struct mod_skin {
+	char rel[512];             /* skins/crypt.json */
+	long long mtime, size;
+	struct rq_layout *l;       /* as RQ MOD's builder reads it alone; NULL when it refuses it */
+	char why[400];             /* its first error */
+	char title[160];           /* "Crypt (skins/crypt.json)" */
+	double ms;                 /* what reading it took */
+} mod_skins[MAX_MOD_SKINS];
+static int nmod_skins, skins_gen;
+static char mod_skins_dir[1024];
+
+static int nbuilt(void)
+{
+	static int n = -1;
+	if (n < 0)
+		for (n = 0; rq_layout_skin_name(n); n++)
+			;
+	return n;
+}
 
 int skin_count(void)
 {
-	int n = 0;
-	while (rq_layout_skin_name(n))
-		n++;
-	return n;
+	return nbuilt() + nmod_skins;
 }
 
 const char *skin_name(int i)
 {
-	return rq_layout_skin_name(i);
+	if (i >= 0 && i < nbuilt())
+		return rq_layout_skin_name(i);
+	return i >= nbuilt() && i < skin_count() ? mod_skins[i - nbuilt()].rel : NULL;
 }
 
 int skin_find(const char *name)
 {
-	for (int i = 0; name && rq_layout_skin_name(i); i++)
-		if (!strcmp(rq_layout_skin_name(i), name))
+	for (int i = 0; name && i < skin_count(); i++)
+		if (!strcmp(skin_name(i), name))
 			return i;
 	return -1;
 }
 
+bool skin_own(int i)
+{
+	return i >= nbuilt() && i < skin_count();
+}
+
+const char *skin_refused(int i)
+{
+	return skin_own(i) && !mod_skins[i - nbuilt()].l ? mod_skins[i - nbuilt()].why : NULL;
+}
+
+int skins_generation(void)
+{
+	return skins_gen;
+}
+
+double skin_read_ms(int i)
+{
+	return skin_own(i) ? mod_skins[i - nbuilt()].ms : 0;
+}
+
+const char *skins_mod_dir(void)
+{
+	return mod_skins_dir;
+}
+
+static const struct rq_layout *own_of(int i)
+{
+	return skin_own(i) ? mod_skins[i - nbuilt()].l : NULL;
+}
+
+bool skin_rq(int i, struct rq_layout_skin *s)
+{
+	if (i >= 0 && i < nbuilt())
+		return rq_layout_skin(i, s);
+	struct rq_layout_own o;
+	const struct rq_layout *l = own_of(i);
+	return l && rq_layout_own(l, &o, s);
+}
+
 static bool skin_info(int i, struct rq_layout_skin *s)
 {
-	return i >= 0 && rq_layout_skin(i, s);
+	return skin_rq(i, s);
+}
+
+bool skin_prop_rq(int i, int k, struct rq_layout_prop_info *p)
+{
+	if (i >= 0 && i < nbuilt())
+		return rq_layout_skin_prop(i, k, p);
+	const struct rq_layout *l = own_of(i);
+	return l && rq_layout_own_prop(l, k, p);
+}
+
+int skin_base(int i)
+{
+	struct rq_layout_own o;
+	const struct rq_layout *l = own_of(i);
+	return i >= 0 && i < nbuilt() ? i : l && rq_layout_own(l, &o, NULL) ? o.base : -1;
+}
+
+/* "skins/crypt.json" as "Crypt (skins/crypt.json)". */
+static void own_title(const char *rel, char *out, size_t n)
+{
+	const char *b = strrchr(rel, '/');
+	char stem[96];
+	snprintf(stem, sizeof stem, "%s", b ? b + 1 : rel);
+	size_t k = strlen(stem);
+	if (k > 5 && !strcasecmp(stem + k - 5, ".json"))
+		stem[k - 5] = 0;
+	bool up = true;
+	for (char *c = stem; *c; c++) {
+		if (*c == '-' || *c == '_') {
+			*c = ' ';
+			up = true;
+			continue;
+		}
+		if (up && *c >= 'a' && *c <= 'z')
+			*c = (char)(*c - 32);
+		up = false;
+	}
+	char path[96];
+	snprintf(path, sizeof path, "%s", rel);
+	snprintf(out, n, "%s (%s)", stem, path);
+}
+
+static void read_mod_skin(struct mod_skin *m, const char *dir)
+{
+	struct rq_glb_report rep = { 0 };
+	Uint64 t0 = SDL_GetPerformanceCounter();
+	rb3d_layout_mod_folder(dir);
+	m->l = rq_layout_read_skin(m->rel, check_game(), &rep);
+	rb3d_layout_mod_folder(NULL);
+	m->ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+	m->why[0] = 0;
+	for (int i = 0; i < rep.nproblems && !m->why[0]; i++)
+		if (rep.problems[i].error)
+			snprintf(m->why, sizeof m->why, "%s", rep.problems[i].text);
+	if (!m->l && !m->why[0])
+		snprintf(m->why, sizeof m->why, "RQ MOD's builder refuses it");
+	rq_glb_report_free(&rep);
+	own_title(m->rel, m->title, sizeof m->title);
+}
+
+void skins_scan(const char *dir, int n, const char *const *rels, const long long *mtimes, const long long *sizes)
+{
+	static struct mod_skin was[MAX_MOD_SKINS];
+	bool kept[MAX_MOD_SKINS] = { false };
+	int nwas = nmod_skins;
+	bool same_dir = dir && !strcmp(dir, mod_skins_dir);
+	memcpy(was, mod_skins, sizeof was);
+	memset(mod_skins, 0, sizeof mod_skins);
+	nmod_skins = 0;
+	bool changed = !same_dir || n != nwas;
+	for (int i = 0; dir && i < n && nmod_skins < MAX_MOD_SKINS; i++) {
+		struct mod_skin *m = &mod_skins[nmod_skins++];
+		int k = -1;
+		for (int j = 0; same_dir && j < nwas && k < 0; j++)
+			if (!kept[j] && !strcmp(was[j].rel, rels[i]) && was[j].mtime == mtimes[i] && was[j].size == sizes[i])
+				k = j;
+		if (k >= 0) {
+			*m = was[k];
+			kept[k] = true;
+			continue;
+		}
+		snprintf(m->rel, sizeof m->rel, "%s", rels[i]);
+		m->mtime = mtimes[i];
+		m->size = sizes[i];
+		read_mod_skin(m, dir);
+		changed = true;
+	}
+	for (int j = 0; j < nwas; j++)
+		if (!kept[j])
+			rq_layout_free(was[j].l);
+	snprintf(mod_skins_dir, sizeof mod_skins_dir, "%s", dir ? dir : "");
+	if (changed)
+		skins_gen++;
 }
 
 bool skin_rough(int i)
@@ -70,22 +224,32 @@ int skin_kind(int i)
 	return skin_info(i, &s) ? s.kind : 0;
 }
 
+static bool floor_rq(int i, int k, struct rq_layout_tile_info *t)
+{
+	if (i >= 0 && i < nbuilt())
+		return rq_layout_skin_floor(i, k, t);
+	const struct rq_layout *l = own_of(i);
+	return l && rq_layout_own_floor(l, k, t);
+}
+
 const char *skin_floor_name(int i, int k)
 {
 	struct rq_layout_tile_info t;
-	return i >= 0 && rq_layout_skin_floor(i, k, &t) ? t.name : NULL;
+	return floor_rq(i, k, &t) ? t.name : NULL;
 }
 
 const char *skin_floor_pattern(int i, int k)
 {
 	struct rq_layout_tile_info t;
-	return i >= 0 && rq_layout_skin_floor(i, k, &t) ? t.pattern : NULL;
+	return floor_rq(i, k, &t) ? t.pattern : NULL;
 }
 
 /* "malgrid-x-deep" as "Malgrid X Deep". */
 const char *skin_title(int i)
 {
 	static char titles[64][48];
+	if (skin_own(i))
+		return mod_skins[i - nbuilt()].title;
 	const char *name = skin_name(i);
 	if (!name || i >= 64)
 		return name ? name : "";

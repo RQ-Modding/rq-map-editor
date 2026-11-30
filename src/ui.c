@@ -998,13 +998,27 @@ static void tools_panel(void)
 	heading("Skin");
 	igSetNextItemWidth(-1);
 	if (igBeginCombo("##skin", skin >= 0 ? skin_title(skin) : UI.doc.skin, 0)) {
-		for (int i = 0; i < skin_count(); i++)
+		for (int i = 0; i < skin_count(); i++) {
+			if (skin_own(i) && (i == 0 || !skin_own(i - 1)))
+				igSeparatorText("The mod's skins");
+			const char *why = skin_refused(i);
+			igBeginDisabled(why != NULL);
 			if (igSelectable_Bool(skin_title(i), i == skin, 0, v2(0, 0)) && i != skin)
 				doc_set_skin(skin_name(i));
+			igEndDisabled();
+			if (why && igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				igSetTooltip("RQ MOD refuses it: %s", why);
+			else if (skin_own(i) && igIsItemHovered(0))
+				igSetTooltip("A skin of the mod's own, on the %s skin's rules", skin_title(skin_base(i)));
+		}
 		igEndCombo();
 	}
 	if (skin < 0)
-		igTextColored(colv(C_BAD), "RQ MOD has no skin \"%s\".", UI.doc.skin);
+		igTextColored(colv(C_BAD), "RQ MOD has no skin \"%s\", and the mod has no skin file so named.", UI.doc.skin);
+	else if (skin_refused(skin))
+		igTextColored(colv(C_BAD), "RQ MOD refuses this skin file: %s", skin_refused(skin));
+	else if (skin_own(skin))
+		igTextColored(colv(C_DIM), "The mod's own, on the %s skin's rules.", skin_title(skin_base(skin)));
 	shadow_choice(skin);
 	igSpacing();
 	heading("Tool");
@@ -2072,6 +2086,30 @@ bool ui_do(const char *a)
 		cJSON_Delete(UI.doc.scatter);
 		UI.doc.scatter = !strcmp(val, "on") ? NULL : cJSON_CreateFalse();
 		doc_edit_end();
+		return true;
+	}
+	if (!strcmp(key, "printskins")) {
+		/* the Skin list: RQ MOD's skins, then the mod's skin files, each with its floor tiles and props */
+		int own = 0;
+		for (int i = 0; i < skin_count(); i++)
+			own += skin_own(i);
+		printf("%d skins, %d of the mod's\n", skin_count(), own);
+		for (int i = 0; i < skin_count(); i++) {
+			const char *why = skin_refused(i);
+			if (why) {
+				printf("  %s: refused: %s\n", skin_name(i), why);
+				continue;
+			}
+			printf("  %s: %s, %d floor tile%s (", skin_name(i), skin_title(i), skin_floors(i),
+			       skin_floors(i) == 1 ? "" : "s");
+			for (int k = 0; k < skin_floors(i); k++)
+				printf("%s%s %s", k ? ", " : "", skin_floor_name(i, k), skin_floor_pattern(i, k));
+			printf("), %d prop%s", skin_props(i), skin_props(i) == 1 ? "" : "s");
+			if (skin_own(i))
+				printf(", the mod's, read in %.2f ms", skin_read_ms(i));
+			printf("\n");
+		}
+		fflush(stdout);
 		return true;
 	}
 	if (!strcmp(key, "printkinds")) {

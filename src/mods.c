@@ -206,6 +206,7 @@ static void look_at(struct room_file *f)
 	free(text);
 	const cJSON *skin = cJSON_GetObjectItemCaseSensitive(root, "skin");
 	const cJSON *cells = cJSON_GetObjectItemCaseSensitive(root, "cells");
+	f->skin_file = cJSON_IsObject(root) && cJSON_GetObjectItemCaseSensitive(root, "base") && !cells;
 	if (!root)
 		snprintf(f->why, sizeof f->why, "not valid JSON");
 	else if (!cJSON_IsObject(root) || !skin || !cells)
@@ -240,6 +241,7 @@ void rooms_scan(const struct mod *m)
 {
 	if (!m) {
 		NROOMS = 0;
+		skins_scan(NULL, 0, NULL, NULL, NULL);
 		return;
 	}
 	if (strcmp(seen_mod, m->dir)) {
@@ -285,6 +287,30 @@ void rooms_scan(const struct mod *m)
 			ROOMS[NROOMS++] = seen[i];
 	if (NROOMS > 1)
 		qsort(ROOMS, (size_t)NROOMS, sizeof *ROOMS, room_cmp);
+
+	/* the mod's skin files, in the order of their paths */
+	const char **rels2 = xcalloc((size_t)(n ? n : 1), sizeof *rels2);
+	long long *mt = xcalloc((size_t)(n ? n : 1), sizeof *mt), *sz = xcalloc((size_t)(n ? n : 1), sizeof *sz);
+	int ns = 0;
+	for (int i = 0; i < n; i++)
+		if (seen[i].skin_file)
+			rels2[ns++] = seen[i].rel;
+	for (int i = 1; i < ns; i++)
+		for (int j = i; j > 0 && strcasecmp(rels2[j - 1], rels2[j]) > 0; j--) {
+			const char *t = rels2[j];
+			rels2[j] = rels2[j - 1];
+			rels2[j - 1] = t;
+		}
+	for (int i = 0; i < ns; i++)
+		for (int k = 0; k < n; k++)
+			if (seen[k].rel == rels2[i]) {
+				mt[i] = seen[k].mtime;
+				sz[i] = seen[k].size;
+			}
+	skins_scan(m->dir, ns, rels2, mt, sz);
+	free(rels2);
+	free(mt);
+	free(sz);
 }
 
 int room_find(const char *rel)

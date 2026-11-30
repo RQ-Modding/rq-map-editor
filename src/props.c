@@ -17,7 +17,7 @@
 
 /* The skins' props read once from the builder's tables, which never change: the grid draws and the
  * mouse looks up every prop each frame. */
-#define MAX_SKINS 32
+#define MAX_SKINS 64
 #define MAX_KINDS 32
 static struct {
 	bool read;
@@ -27,12 +27,18 @@ static struct {
 
 static bool kinds_of(int skin)
 {
+	static int gen = -1;
+	if (gen != skins_generation()) {
+		/* the mod's skins came or changed: their kinds read again */
+		gen = skins_generation();
+		memset(kinds, 0, sizeof kinds);
+	}
 	if (skin < 0 || skin >= MAX_SKINS)
 		return false;
 	if (!kinds[skin].read) {
 		kinds[skin].read = true;
 		struct rq_layout_prop_info p;
-		for (int k = 0; k < MAX_KINDS && rq_layout_skin_prop(skin, k, &p); k++) {
+		for (int k = 0; k < MAX_KINDS && skin_prop_rq(skin, k, &p); k++) {
 			struct prop_kind *o = &kinds[skin].k[kinds[skin].n++];
 			o->name = p.name;
 			o->mesh = p.mesh;

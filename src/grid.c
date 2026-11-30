@@ -360,15 +360,26 @@ static const struct { const char *name; unsigned char r, g, b; } PROP_COLOURS[] 
 ImU32 prop_colour(const char *name, float alpha)
 {
 	size_t len = strcspn(name, "-");
-	unsigned char r = 170, gg = 170, b = 170;
 	for (size_t i = 0; i < sizeof PROP_COLOURS / sizeof PROP_COLOURS[0]; i++) {
 		const char *c = PROP_COLOURS[i].name;
-		if (!strcmp(name, c) || (strlen(c) == len && !strncmp(name, c, len))) {
-			r = PROP_COLOURS[i].r, gg = PROP_COLOURS[i].g, b = PROP_COLOURS[i].b;
-			break;
-		}
+		if (!strcmp(name, c) || (strlen(c) == len && !strncmp(name, c, len)))
+			return IM_COL32(PROP_COLOURS[i].r, PROP_COLOURS[i].g, PROP_COLOURS[i].b, (int)(alpha * 255));
 	}
-	return IM_COL32(r, gg, b, (int)(alpha * 255));
+	/* a name of a skin file's own: a soft hue of its own, by the name's hash */
+	unsigned h = 2166136261u;
+	for (const char *s = name; *s; s++)
+		h = (h ^ (unsigned char)*s) * 16777619u;
+	float hue = (float)(h % 360) / 60.0f, f = hue - (int)hue, v = 0.82f, lo = v * 0.5f;
+	float q = v - (v - lo) * f, t = lo + (v - lo) * f, rgb[3];
+	switch ((int)hue % 6) {
+	case 0: rgb[0] = v, rgb[1] = t, rgb[2] = lo; break;
+	case 1: rgb[0] = q, rgb[1] = v, rgb[2] = lo; break;
+	case 2: rgb[0] = lo, rgb[1] = v, rgb[2] = t; break;
+	case 3: rgb[0] = lo, rgb[1] = q, rgb[2] = v; break;
+	case 4: rgb[0] = t, rgb[1] = lo, rgb[2] = v; break;
+	default: rgb[0] = v, rgb[1] = lo, rgb[2] = q; break;
+	}
+	return IM_COL32((int)(rgb[0] * 255), (int)(rgb[1] * 255), (int)(rgb[2] * 255), (int)(alpha * 255));
 }
 
 /* One prop: a wall's prop a bar along its face inside its cell, a standing prop a disc of its size

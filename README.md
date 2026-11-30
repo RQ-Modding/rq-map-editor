@@ -31,7 +31,8 @@ What it does:
   walls' outline as RQ MOD draws it, the wall's foot, middle and top, and moves them by hand within
   what RQ MOD takes; it sets how much the walls vary, from straight on the cells' sides to twice the
   game's, and draws them again another way;
-- it changes the skin, keeping each tile and each prop the new skin has;
+- it changes the skin, keeping each tile and each prop the new skin has, among RQ MOD's 13 and the
+  mod's own skin files (a `.json` with a `base`: its picture, floor tiles and props of its own);
 - it builds and checks the room after each change as RQ MOD does when a mod calls
   `rq.dungeon.room`, with RQ MOD's own builder on the game's files, and lists the problems in RQ
   MOD's words, each marked on its cell; a click on one shows its cell;
@@ -64,6 +65,9 @@ game, and the editor checks it with the builder of that version.
 Put it in the game's folder or in its `xsystem4` folder, or give the folder with `--game`; else it
 asks for the folder once and remembers it. The left side lists the game's mods (or **Open a mod folder...** for one somewhere else) and the picked
 mod's layouts; **New room...** makes one in its `rooms` folder from a start, in the skin picked.
+The Skin list on the right has RQ MOD's 13 skins, then the mod's own skin files under "The mod's
+skins", read by RQ MOD's builder from the mod's folder (one it refuses greyed, its reason under the
+mouse); a layout on one keeps its path as its `skin`, and the tools take its floor tiles and props.
 
 The grid is in the middle: the mouse wheel zooms on the mouse, the middle button or Space with the
 left button moves the view, Home shows the whole grid. The cell under the mouse is named at the top
@@ -175,7 +179,8 @@ rq-map-editor --selftest FILE
   files (`--game`, else the folder the program is in or above it), then writes it in the editor's
   layout and reads that back: a file passes when a second write gives the same text and, when RQ
   MOD takes it, the same room is built from both. The files named, else every layout under `--dir`
-  (a `.json` with `skin` and `cells`), else every mod's layouts (`--mod`: one mod's). It prints each
+  (a `.json` with `skin` and `cells`), else every mod's layouts (`--mod`: one mod's); a layout on a
+  skin file is read from its mod, the folder above it with a `mod.json`. It prints each
   file's problems and, with `--out`, writes them as JSON. Exit 0 when RQ MOD takes each, 3 when it
   refuses one (with `--strict` also one with a note), 1 when one could not be checked or does not
   read back the same, 2 for a command line that makes no sense.
@@ -200,7 +205,8 @@ rq-map-editor --selftest FILE
   and `print`,
   `printproblems`, `printlua`, `print3d` (what the 3D view shows and what it cost), `printshadow`
   (the stock room's floor cells, a row a line from the north), `printprops` (each prop and where it
-  stands, and what drawing them cost), `printkinds` (the skin's props) and `printwalls[=given]`
+  stands, and what drawing them cost), `printkinds` (the skin's props), `printskins` (the Skin list,
+  each skin's floor tiles and props, a skin file RQ MOD refuses with its words) and `printwalls[=given]`
   (each corner of the walls' outline, or those placed by hand and the one chosen, and what they
   cost) on stdout. `save` and
   `new=NAME:SKIN:START` write the mod's files; nothing else is saved (but Play, which saves first).

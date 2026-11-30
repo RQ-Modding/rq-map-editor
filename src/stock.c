@@ -51,7 +51,7 @@ int stock_cells(int skin, int i, const unsigned char **cells)
 {
 	struct rq_layout_skin s;
 	*cells = NULL;
-	if (i < 0 || i >= STOCK_COUNT || skin < 0 || !rq_layout_skin(skin, &s) || !G.h.red)
+	if (i < 0 || i >= STOCK_COUNT || skin < 0 || !skin_rq(skin, &s) || !G.h.red)
 		return -1;
 	/* the skin's folder is its tileset's news01: "Data\PolyData\Map\mapE_news01" */
 	char folder[128];

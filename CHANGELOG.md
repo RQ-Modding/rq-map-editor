@@ -2,6 +2,30 @@
 
 Each version, newest first.
 
+## 0.7.0 (not released)
+
+A skin of the mod's own.
+
+- **The mod's skin files in the Skin list**, after RQ MOD's 13 under "The mod's skins": each `.json`
+  in the mod's folder with a `base` and no `cells` (RQ MOD 2.75.0's skin file), read by RQ MOD's
+  builder from the mod's folder with its picture and models, named by its file's name and path
+  (`Crypt (skins/crypt.json)`). A layout in one keeps its path as its `skin`. One RQ MOD refuses is
+  greyed, its reason under the mouse and in the status line when a layout uses it; a skin file
+  changed on disk is read again, as the rooms are.
+- In a skin file the tools take what it gives: its floor tiles (each laid by its pattern), its
+  props, the base's it keeps and its own models' meshes against the walls, standing or on the top,
+  each with a colour of its own on the grid, and its base's rules (a natural base's heights at 0 m
+  and its Rough walls, its stock rooms under the grid). The four starts make a room in one (`--do
+  new=NAME:skins/crypt.json:hall`), and each change is built and checked with the skin file as
+  RQ MOD builds it, the 3D view drawing the room in its picture.
+- `--check` finds each layout's mod by the `mod.json` in a folder above it, for a layout on a skin
+  file, and `--do printskins` prints the Skin list with each skin's floor tiles and props, a refused
+  one with RQ MOD's words.
+- Costs: nothing while the window is still; the mod's skin files read when the mod opens and when
+  one changes on disk (the check's four in 0.12 to 0.90 ms each over two runs, the crypt's picture
+  and props file with it); a change in a room on one checked in 0.2 to 7.0 ms, as in RQ MOD's own
+  skins.
+
 ## 0.6.0 (not released)
 
 The room for Blender.
