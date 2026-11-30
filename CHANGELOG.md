@@ -2,6 +2,26 @@
 
 Each version, newest first.
 
+## 0.6.0 (not released)
+
+The room for Blender.
+
+- **Export for Blender...**, under **The room**, writes the room RQ MOD builds from the layout as a
+  `.glb` where you pick: its meshes with the game's pictures read from your copy of the game, its
+  walk mesh, and its markers as empties named as a room's file names them (`start.N`, `exit.E`,
+  `spot01`, `wide1`), so you can model a room of your own on it in Blender and give it to
+  `rq.dungeon.room`'s `file`. The file holds the game's own pictures: it is for your own use, never
+  for a mod's release, and it says so in its properties, as the status line does when it is
+  written. Held back while RQ MOD refuses the room. Rance Browser's 3D library writes it
+  (`rb3d_layout_export`), as Rance Browser's own **Export the room for Blender** does.
+- `--do export=FILE.glb` writes it from the command line, with a line on stdout (its size, its
+  pictures, its markers and what it cost).
+- Costs: nothing until it is asked for; an export builds the room again (as at each change) and
+  writes it in 78 to 332 ms (the made hall, maze and peak and the Cave's `news01`, 661 KB to
+  2.5 MB; the `news01` room 1.4 MB in the Castle's skin, 2.5 MB in the Forest's). The check script
+  reads each export back with Rance Browser as a room RQ MOD takes, with the floor cells, those
+  reached and the markers of the layout it came from.
+
 ## 0.5.0 (not released)
 
 Play in the game.

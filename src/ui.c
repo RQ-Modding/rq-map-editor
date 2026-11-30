@@ -72,6 +72,58 @@ static void doc_check(void)
 	}
 }
 
+/* The room built as RQ MOD builds it (with the game's pictures kept by check_game), written to path for
+ * Blender with its markers as empties (the 3D library's rb3d_layout_export): it holds the game's own
+ * pictures from the player's copy, for the creator's own use, never for a mod's release. */
+static bool doc_export(const char *path, bool print)
+{
+	char why[1200] = "", shown[1200];
+	if (!UI.text) {
+		ui_status("No room is open to export");
+		return false;
+	}
+	struct check c;
+	struct rb3d_layout_result r;
+	check_text_keep(UI.text, strlen(UI.text), doc_name(), &c, &r);
+	struct rb3d_room_export ex;
+	bool ok = r.taken && rb3d_layout_export(&r, doc_name(), path, APP_NAME " " EDITOR_VERSION, &ex, why, sizeof why);
+	if (!r.taken)
+		snprintf(why, sizeof why, "RQ MOD does not take this room: %d problem%s to fix first", c.nerrors,
+		         c.nerrors == 1 ? "" : "s");
+	path_shown(path, shown, sizeof shown);
+	if (ok)
+		ui_status("Exported %s for Blender (%.0f KB, %d pictures, %d markers as empties): it holds the game's "
+		          "pictures from your copy, for your own use, never in a mod's release.", shown, ex.bytes / 1024.0,
+		          ex.pictures, ex.markers);
+	else
+		ui_status("Could not export %s: %s", shown, why);
+	if (print) {
+		if (ok)
+			printf("export %s: %zu bytes, %d pictures (%d missing, %zu bytes of them), %d markers, %.1f ms\n", path,
+			       ex.bytes, ex.pictures, ex.missing, ex.picture_bytes, ex.markers, ex.ms);
+		else
+			printf("export %s: %s\n", path, why);
+		fflush(stdout);
+	}
+	check_free(&c);
+	rb3d_layout_result_free(&r);
+	return ok;
+}
+
+/* "Export for Blender...": the file's name from the room's, where the creator picks. */
+static void export_pick(void)
+{
+	const char *rel = doc_name(), *base = rel;
+	for (const char *s = rel; *s; s++)
+		if (*s == '/' || *s == '\\')
+			base = s + 1;
+	char name[300], path[2200];
+	size_t k = strlen(base);
+	snprintf(name, sizeof name, "%.*s.glb", (int)(k > 5 && !strcasecmp(base + k - 5, ".json") ? k - 5 : k), base);
+	if (win_pick_save("Export the room for Blender", name, "glb", path, sizeof path))
+		doc_export(path, false);
+}
+
 /* The document's text from UI.doc. */
 static void doc_write(void)
 {
@@ -1121,6 +1173,18 @@ static void tools_panel(void)
 			igTextColored(colv(C_FAINT), "%d prop%s placed%s", np, np == 1 ? "" : "s",
 			              !skin_scatters(skin) ? "" : cJSON_IsFalse(UI.doc.scatter) ? ", none scattered" : ", the skin's scattered");
 		}
+		bool can = UI.check.done && UI.check.taken;
+		igBeginDisabled(!can);
+		if (igButton("Export for Blender...##export", v2(-1, 0)))
+			export_pick();
+		igEndDisabled();
+		if (igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+			igSetTooltip("%s", can
+			             ? "The room as RQ MOD builds it, as a .glb with its walk mesh and its markers as empties\n"
+			               "(start.N, exit.E, spot01...), to model a room of your own on it in Blender and give it to\n"
+			               "rq.dungeon.room's file. It holds the game's own pictures from your copy: for your own\n"
+			               "use, never in a mod's release; put pictures of your own in their place."
+			             : "RQ MOD does not take this room yet: fix its problems first.");
 	}
 	igSpacing();
 	heading("In the mod's Lua");
@@ -2182,6 +2246,8 @@ bool ui_do(const char *a)
 		return doc_redo(), true;
 	if (!strcmp(key, "save"))
 		return doc_save();
+	if (!strcmp(key, "export"))   /* export=FILE.glb: the room for Blender, a line on stdout */
+		return val[0] && doc_export(val, true);
 	if (!strcmp(key, "open"))
 		return UI.mod >= 0 && doc_open(UI.mod, val);
 	if (!strcmp(key, "new")) {

@@ -46,6 +46,8 @@ What it does:
 - it plays the room in the running game (RQ MOD 2.75.0 or newer): a quest of RQ MOD's own on the
   room, the party on its start or on a cell, built again and walked into anew at each Play, and
   nothing of it left in the save;
+- it exports the room as RQ MOD builds it for Blender, to model a room of your own on it (with the
+  game's pictures from your copy: for your own use, never for a mod's release);
 - it has undo and redo, and it notices when the file changes on disk;
 - it has two looks, Copandon (dark, the default) and Parchment (light).
 
@@ -127,6 +129,14 @@ The tools are on the right:
 room's size as built. **In the mod's Lua** is the line that gives the room to the game, such as
 `rq.dungeon.room({ id = "mymod:hall", layout = "rooms/hall.json" })`.
 
+**Export for Blender...**, under **The room**, writes the room RQ MOD builds as a `.glb` where you
+pick, with its walk mesh and its markers as empties (`start.N`, `exit.E`, `spot01`...): open it in
+Blender to model a room of your own on it, then give your room to `rq.dungeon.room`'s `file`. The
+file holds the game's own pictures, read from your copy: it is for your own use, never for a mod's
+release; put pictures of your own in their place. RQ MOD's guide
+[A room of your own](https://rq-modding.github.io/rq-modding-docs/guide/mod-rooms) makes a room in
+Blender.
+
 Ctrl+S saves, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+N makes a new room.
 
 ### Playing it in the game
@@ -194,6 +204,8 @@ rq-map-editor --selftest FILE
   (each corner of the walls' outline, or those placed by hand and the one chosen, and what they
   cost) on stdout. `save` and
   `new=NAME:SKIN:START` write the mod's files; nothing else is saved (but Play, which saves first).
+  `export=FILE.glb` writes the room for Blender (the game's pictures from your copy: for your own
+  use), a line on stdout.
   `frame` draws a frame before the actions after it (the 3D view loads its room as a frame draws
   it). The game running, asked only from the first of these: `game`, `pipe=NAME` (another pipe
   than RQ MOD's `rqmod`), `gameplay[=X,Z[,F]]` (Play, or F6 from cell X,Z facing F), `gamestop`,

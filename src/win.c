@@ -4,6 +4,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <commdlg.h>
 #define PSAPI_VERSION 2   /* GetProcessMemoryInfo from kernel32 */
 #include <psapi.h>
 #include <shlobj.h>
@@ -194,6 +195,50 @@ bool win_pick_folder(const char *title, char *out, size_t n)
 	free(wl);
 	if (ok)
 		settings_set("folder", out);
+	return ok;
+}
+
+bool win_pick_save(const char *title, const char *name, const char *ext, char *out, size_t n)
+{
+	wchar_t file[MAX_PATH * 2] = { 0 };
+	wchar_t *wn = wide(name), *wt = wide(title), *we = wide(ext);
+	wcsncpy(file, wn, MAX_PATH * 2 - 1);
+	const char *last = settings_get("save_dir");
+	wchar_t *wl = last ? wide(last) : NULL;
+	/* "glb file\0*.glb\0All files\0*.*\0\0" */
+	wchar_t filter[128];
+	int k = swprintf(filter, 64, L"%ls file", we);
+	k++;
+	k += swprintf(filter + k, 32, L"*.%ls", we);
+	k++;
+	memcpy(filter + k, L"All files\0*.*\0", 15 * sizeof(wchar_t));
+	OPENFILENAMEW of = { 0 };
+	of.lStructSize = sizeof of;
+	of.hwndOwner = owner();
+	of.lpstrFilter = filter;
+	of.lpstrFile = file;
+	of.nMaxFile = MAX_PATH * 2;
+	of.lpstrTitle = wt;
+	of.lpstrDefExt = we;
+	of.lpstrInitialDir = wl;
+	of.Flags = OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+	bool ok = GetSaveFileNameW(&of) != 0;
+	if (ok)
+		narrow(file, out, n);
+	free(wn);
+	free(wt);
+	free(we);
+	free(wl);
+	if (ok) {
+		char dir[2200];
+		snprintf(dir, sizeof dir, "%s", out);
+		char *a = strrchr(dir, '\\'), *b = strrchr(dir, '/');
+		char *s = a > b ? a : b;
+		if (s) {
+			*s = 0;
+			settings_set("save_dir", dir);
+		}
+	}
 	return ok;
 }
 

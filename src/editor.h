@@ -514,6 +514,9 @@ double win_memory_mb(void);    /* the program's working set */
 const char *settings_get(const char *key);
 void settings_set(const char *key, const char *value);
 bool win_pick_folder(const char *title, char *out, size_t n);
+/* The system's window to save a file: name the name it starts with, ext its kind ("glb"); the path
+ * picked (UTF-8) in out, false when the creator cancels. */
+bool win_pick_save(const char *title, const char *name, const char *ext, char *out, size_t n);
 void win_message(const char *title, const char *text);
 void win_attach_console(void);
 const char *path_shown(const char *path, char *out, size_t n);
