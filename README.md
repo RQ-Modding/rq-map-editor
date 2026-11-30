@@ -1,0 +1,139 @@
+# RQ Map Editor
+
+![A Castle room on the grid: its tiles, a dais 2 m high with a ramp up to it, the start, an exit, the spots, and RQ MOD taking it](pictures/room.png)
+
+A window for drawing [RQ MOD](https://github.com/RQ-Modding/RQ-Mod)'s rooms of cells for Rance
+Quest Magnum without typing JSON by hand.
+
+A layout is a room as a JSON file of cells: which cells are floor and which are solid, each floor
+cell's tile and height, the props, the start, the exits and the spots. A mod gives one to
+`rq.dungeon.room` (its `layout`), and RQ MOD builds the room from it in one of its skins, the looks
+of the game's own dungeons, at each load of the area. The editor lists a mod's layouts, draws one on
+the game's grid, and writes the file back.
+
+What it does:
+
+- it finds the game folder and lists the game's mods, or opens a mod's folder from anywhere;
+- it lists the mod's layouts (the `.json` files in its `rooms` folder) and makes a new one from a
+  start (empty, a hall, a cross, a maze) in any skin;
+- it draws the layout on the game's grid of 50 by 50 cells, north up, with the game's square
+  marked (the cells 10 to 39, where the game's own rooms lie), and zooms and moves the view;
+- it paints floor and solid cells, and each of the skin's floor tiles in a colour of its own, by
+  the cell, a line, a box or a fill; two patches of one tile that touch keep their borders, so a
+  second patch gets a character of its own;
+- it paints the floor's height, 0 to 9 m, and ramps, on the skins that have them;
+- it places the start with the way the party faces, the four exits with the cell the party arrives
+  on, the spots and the wide spots;
+- it changes the skin, keeping each tile the new skin has;
+- it builds and checks the room after each change as RQ MOD does when a mod calls
+  `rq.dungeon.room`, with RQ MOD's own builder on the game's files, and lists the problems in RQ
+  MOD's words, each marked on its cell; a click on one shows its cell;
+- it writes the file in one layout (the keys in RQ MOD's order, the rows from the first floor row
+  to the last, one prop a line), so a file written by hand or by another program opens and is saved
+  as the same room;
+- it gives the mod's Lua line for the room, to copy;
+- it has undo and redo, and it notices when the file changes on disk;
+- it has two looks, Copandon (dark, the default) and Parchment (light).
+
+It is a fan project. AliceSoft and MangaGamer do not make or endorse it, and it contains nothing of
+their games: it reads the copy on your own computer.
+
+## Getting it
+
+It is not released yet: build it from source (below). A layout needs RQ MOD 2.75.0 or newer in the
+game, and the editor checks it with the builder of that version.
+
+## Using it
+
+Put it in the game's folder or in its `xsystem4` folder, or give the folder with `--game`; else it
+asks for the folder once and remembers it. The left side lists the game's mods (or **Open a mod folder...** for one somewhere else) and the picked
+mod's layouts; **New room...** makes one in its `rooms` folder from a start, in the skin picked.
+
+The grid is in the middle: the mouse wheel zooms on the mouse, the middle button or Space with the
+left button moves the view, Home shows the whole grid. The cell under the mouse is named at the top
+with its height and tile. The problems are under the grid; a click on one shows its cell.
+
+The tools are on the right:
+
+- **Floor and tiles**: the left button paints with the brush (the skin's floor, one of its tiles, or
+  solid), the right button paints solid. **Cell**, **Line**, **Box** and **Fill** (B, L, R and F)
+  are how a press and a drag paint. **A second patch** gives the brush's tile a new character, for
+  a patch of it beside another of the same tile.
+- **Heights**: the floor's height in metres, or a ramp rising to the north, east, south or west (a
+  ramp runs from the flat floor behind it to a higher one ahead, 2 m a cell at most). The natural
+  skins have no heights.
+- **Start**, **Exits**, **Spots** and **Wide spots**: the left button places one, the right button
+  takes it away. An exit's arrival, the cell beside it toward the room, is outlined.
+
+**The room** gives the floor cells and how many the start reaches, the spots, and the room's size
+as built. **In the mod's Lua** is the line that gives the room to the game, such as
+`rq.dungeon.room({ id = "mymod:hall", layout = "rooms/hall.json" })`.
+
+Ctrl+S saves, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+N makes a new room.
+
+### On the command line
+
+```
+rq-map-editor [--game DIR] [--mod ID | --mod-dir DIR] [--file REL] [--look copandon|parchment] [--scale F]
+rq-map-editor --check [FILE...] [--dir DIR | --game DIR [--mod ID]] [--out FILE.json] [--strict]
+rq-map-editor --format FILE...
+rq-map-editor --shot FILE.png --game DIR [--mod ID | --mod-dir DIR] [--file REL]
+              [--look copandon|parchment] [--size WxH] [--scale F] [--do ACTION]...
+rq-map-editor --selftest FILE
+```
+
+- `--check` builds and checks each layout as RQ MOD does at `rq.dungeon.room`'s call, on the game's
+  files (`--game`, else the folder the program is in or above it), then writes it in the editor's
+  layout and reads that back: a file passes when a second write gives the same text and, when RQ
+  MOD takes it, the same room is built from both. The files named, else every layout under `--dir`
+  (a `.json` with `skin` and `cells`), else every mod's layouts (`--mod`: one mod's). It prints each
+  file's problems and, with `--out`, writes them as JSON. Exit 0 when RQ MOD takes each, 3 when it
+  refuses one (with `--strict` also one with a note), 1 when one could not be checked or does not
+  read back the same, 2 for a command line that makes no sense.
+- `--format` writes the files in the editor's layout.
+- `--shot` draws the window without showing it and saves it. `--do` does what the window's buttons
+  do first: `tool=paint|height|start|exit|spot|wide`, `shape=cell|line|box|fill`,
+  `brush=solid|floor|TILE`, `newpatch`, `level=0-9|^|>|v|<`, `facing=N|E|S|W`, `side=N|S|E|W`,
+  `paint=X,Z[:X,Z]` and `erase=X,Z[:X,Z]` (a press there, or a drag between the two cells),
+  `skin=NAME`, `undo`, `redo`, `open=REL`, `problem=N` (its row clicked), `zoom=PIXELS` (a cell's
+  size), `center=X,Z`, `hover=X,Z`, `modal=unsaved|new|changed|about`, `newname=NAME`, and `print`,
+  `printproblems` and `printlua` on stdout. `save` and `new=NAME:SKIN:START` write the mod's files;
+  nothing else is saved. `frame` draws a frame before the actions after it.
+- `--selftest` tries painting, undo, saving and changes on disk on FILE, and builds each start in
+  each skin. FILE must be a copy: it is written.
+
+The runs that need no one (`--check`, `--format`, `--shot`, `--selftest`) print a failure to the
+console and exit, never with a dialog.
+
+## Building
+
+Windows, with [MSYS2](https://www.msys2.org/) in its UCRT64 shell:
+
+```
+pacman -S --needed base-devel git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson \
+    mingw-w64-ucrt-x86_64-pkg-config mingw-w64-ucrt-x86_64-python mingw-w64-ucrt-x86_64-SDL2 \
+    mingw-w64-ucrt-x86_64-libsndfile mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libwebp \
+    mingw-w64-ucrt-x86_64-libpng mingw-w64-ucrt-x86_64-libdeflate
+git clone --recurse-submodules https://github.com/RQ-Modding/rq-map-editor.git
+cd rq-map-editor
+meson setup build --buildtype=release
+ninja -C build
+```
+
+The program is `build/rq-map-editor.exe`, linked statically: it needs only Windows' own DLLs.
+
+libjpeg-turbo 3.2.1 cannot be linked statically beside zlib (both define `z_errmsg`). Until that is
+fixed, install 3.2.0:
+`pacman -U https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libjpeg-turbo-3.2.0-1-any.pkg.tar.zst`.
+
+The editor reads the game through [Rance Browser](https://github.com/RQ-Modding/rance-browser)'s
+readers, the static library `rance_core`, and builds and checks a layout with its 3D library
+`rance_3d`, which carries copies of RQ MOD's layout builder and glTF reader (each kept the same as
+the engine's). Rance Browser and libsys4 are submodules in `subprojects/`; the 3D library needs
+cglm, which meson fetches at its first setup (`subprojects/cglm.wrap`, cglm 0.9.7).
+
+The window uses Windows' own fonts: Segoe UI, and Consolas for the Lua line.
+
+## License
+
+GPL-2.0-or-later (`COPYING`). `CREDITS.md` names what it is built from.

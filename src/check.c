@@ -1,0 +1,465 @@
+/* The check: a layout built and checked as RQ MOD does at rq.dungeon.room's call (rb3d_layout_check,
+ * the copy of RQ MOD's builder on the player's ReignData.red), and the unattended runs:
+ *
+ *   --check: each layout checked, then written in the editor's layout and read again: the same text
+ *            when written twice, and, when RQ MOD takes it, the same room built from both.
+ *   --format: files written in the editor's layout.
+ *   --selftest: the editing calls tried on a copy (painting, undo, saving, a change on disk), and
+ *            each starting layout built in each skin. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "system4.h"
+#include "system4/file.h"
+
+#include "rb3d.h"
+#include "rq_layout.h"
+#include "editor.h"
+
+static void rows_from(const struct rb3d_layout_result *r, struct check *out)
+{
+	out->rows = r->nproblems ? xcalloc((size_t)r->nproblems, sizeof *out->rows) : NULL;
+	out->nrows = r->nproblems;
+	for (int i = 0; i < r->nproblems; i++) {
+		const struct rb3d_layout_problem *p = &r->problems[i];
+		out->rows[i].error = p->error;
+		out->rows[i].text = xstrdup(p->text);
+		out->rows[i].x = p->x;
+		out->rows[i].z = p->z;
+		if (p->error && p->x >= 0)
+			out->bad[p->x + GRID * p->z] = 1;
+	}
+}
+
+void check_text(const char *text, size_t len, const char *name, struct check *out)
+{
+	struct rb3d_layout_result r;
+	memset(out, 0, sizeof *out);
+	rb3d_layout_check(G.h.red, text, len, name, &r);
+	rows_from(&r, out);
+	out->done = true;
+	out->taken = r.taken;
+	out->built = r.built;
+	out->nerrors = r.nerrors;
+	out->nnotes = r.nnotes;
+	out->floor = r.floor;
+	out->reached = r.reached;
+	out->ms = r.ms;
+	if (r.layout) {
+		struct rq_layout_info li;
+		rq_layout_info(r.layout, &li);
+		snprintf(out->skin, sizeof out->skin, "%s", li.skin);
+		out->light_side = li.light_side;
+		out->triangles = li.triangles;
+		out->walls = li.walls;
+		out->top = li.top;
+	}
+	rb3d_layout_result_free(&r);
+}
+
+void check_free(struct check *c)
+{
+	for (int i = 0; i < c->nrows; i++)
+		free(c->rows[i].text);
+	free(c->rows);
+	memset(c, 0, sizeof *c);
+}
+
+/* ---- --check ---- */
+
+static char **names;
+static int nnames, cap_names;
+
+static void add_name(const char *path)
+{
+	if (nnames == cap_names) {
+		cap_names = cap_names ? cap_names * 2 : 64;
+		names = xrealloc(names, (size_t)cap_names * sizeof *names);
+	}
+	names[nnames++] = xstrdup(path);
+}
+
+static void walk_dir(const char *dir, int depth)
+{
+	UDIR *d = opendir_utf8(dir);
+	char *name;
+	while (d && (name = readdir_utf8(d))) {
+		if (name[0] != '.') {
+			char full[2200];
+			snprintf(full, sizeof full, "%s/%s", dir, name);
+			size_t n = strlen(name);
+			if (is_directory(full)) {
+				if (depth < 6)
+					walk_dir(full, depth + 1);
+			} else if (n > 5 && !strcasecmp(name + n - 5, ".json") && strcasecmp(name, "mod.json")) {
+				add_name(full);
+			}
+		}
+		free(name);
+	}
+	if (d)
+		closedir_utf8(d);
+}
+
+/* The name RQ MOD's messages give a file: its path from the mod's folder (from rooms/ when the path
+ * has one), else its name. */
+static const char *rel_name(const char *path)
+{
+	const char *p = path, *best = NULL;
+	for (const char *s = path; *s; s++)
+		if ((s == path || s[-1] == '/' || s[-1] == '\\') && !strncasecmp(s, "rooms", 5) && (s[5] == '/' || s[5] == '\\'))
+			best = s;
+	if (best)
+		return best;
+	for (const char *s = path; *s; s++)
+		if (*s == '/' || *s == '\\')
+			p = s + 1;
+	return p;
+}
+
+static bool is_layout_text(const char *text)
+{
+	cJSON *j = cJSON_Parse(text);
+	bool ok = cJSON_IsObject(j) && cJSON_GetObjectItemCaseSensitive(j, "skin")
+	          && cJSON_GetObjectItemCaseSensitive(j, "cells");
+	cJSON_Delete(j);
+	return ok;
+}
+
+/* The room a text builds, as the bytes of the built file, or NULL. */
+static uint8_t *built_bytes(const char *text, const char *name, size_t *size)
+{
+	struct rb3d_layout_result r;
+	uint8_t *out = NULL;
+	*size = 0;
+	if (rb3d_layout_check(G.h.red, text, strlen(text), name, &r) && r.layout) {
+		size_t n = 0;
+		const uint8_t *b = rq_layout_glb(r.layout, &n);
+		out = xmalloc(n ? n : 1);
+		memcpy(out, b, n);
+		*size = n;
+	}
+	rb3d_layout_result_free(&r);
+	return out;
+}
+
+/* The editor's layout of a text, written twice: whether the two are the same, and the first. */
+static bool editor_layout(const char *text, char **first, char *why, size_t n)
+{
+	struct layout a, b;
+	*first = NULL;
+	if (!layout_parse(text, &a, why, n))
+		return false;
+	char *t1 = layout_write(&a);
+	layout_free(&a);
+	if (!layout_parse(t1, &b, why, n)) {
+		free(t1);
+		return false;
+	}
+	char *t2 = layout_write(&b);
+	layout_free(&b);
+	bool same = !strcmp(t1, t2);
+	if (!same)
+		snprintf(why, n, "written twice, the editor's layout changes");
+	free(t2);
+	*first = t1;
+	return same;
+}
+
+int run_check(int nfiles, char **files, const char *dir, const char *game_dir, const char *mod, const char *out,
+              bool strict)
+{
+	nnames = 0;
+	bool listed = nfiles > 0;
+	for (int i = 0; i < nfiles; i++)
+		add_name(files[i]);
+	if (!listed && dir)
+		walk_dir(dir, 0);
+	if (!listed && !dir) {
+		mods_scan(game_dir, NULL);
+		for (int m = 0; m < NMODS; m++) {
+			if (mod && strcmp(MODS[m].id, mod))
+				continue;
+			rooms_scan(&MODS[m]);
+			for (int i = 0; i < NROOMS; i++)
+				if (ROOMS[i].layout)
+					add_name(ROOMS[i].path);
+		}
+		if (mod && mod_find(mod) < 0) {
+			fprintf(stderr, APP_EXE ": no mod %s in %s/mods\n", mod, game_dir);
+			return 1;
+		}
+	}
+	cJSON *report = cJSON_CreateObject();
+	cJSON *arr = cJSON_AddArrayToObject(report, "files");
+	int taken = 0, refused = 0, failed = 0, skipped = 0;
+	for (int i = 0; i < nnames; i++) {
+		char why[256];
+		size_t len = 0;
+		char *text = layout_read_file(names[i], &len, why, sizeof why);
+		const char *name = rel_name(names[i]);
+		char shown[1600];
+		path_shown(names[i], shown, sizeof shown);
+		if (!text) {
+			printf("%s: could not be checked: %s\n", shown, why);
+			failed++;
+			continue;
+		}
+		if (!listed && !is_layout_text(text)) {
+			free(text);
+			skipped++;
+			continue;
+		}
+		struct check c;
+		check_text(text, len, name, &c);
+		char *mine = NULL, rwhy[256] = "";
+		bool stable = editor_layout(text, &mine, rwhy, sizeof rwhy);
+		bool same_room = true;
+		if (c.taken && mine) {
+			size_t a = 0, b = 0;
+			uint8_t *ga = built_bytes(text, name, &a), *gb = built_bytes(mine, name, &b);
+			same_room = ga && gb && a == b && !memcmp(ga, gb, a);
+			if (!same_room)
+				snprintf(rwhy, sizeof rwhy, "the editor's layout builds another room (%zu bytes against %zu)", b, a);
+			free(ga);
+			free(gb);
+		}
+		bool round = mine && stable && same_room;
+		bool fail = c.taken ? !round : (mine && !stable);
+		printf("%s: %s (%d errors, %d notes) in %.1f ms; %s\n", shown,
+		       c.taken ? "RQ MOD takes it" : "RQ MOD refuses it", c.nerrors, c.nnotes, c.ms,
+		       round ? "the editor's layout reads back the same" : mine ? rwhy : "the editor cannot open it");
+		if (!mine && rwhy[0] == 0)
+			printf("    the editor: %s\n", why);
+		for (int k = 0; k < c.nrows; k++)
+			printf("    %s: %s\n", c.rows[k].error ? "error" : "note", c.rows[k].text);
+		cJSON *f = cJSON_CreateObject();
+		cJSON_AddStringToObject(f, "file", shown);
+		cJSON_AddStringToObject(f, "name", name);
+		cJSON_AddBoolToObject(f, "taken", c.taken);
+		cJSON_AddBoolToObject(f, "built", c.built);
+		cJSON_AddNumberToObject(f, "errors", c.nerrors);
+		cJSON_AddNumberToObject(f, "notes", c.nnotes);
+		cJSON_AddNumberToObject(f, "ms", c.ms);
+		cJSON_AddNumberToObject(f, "floor", c.floor);
+		cJSON_AddNumberToObject(f, "reached", c.reached);
+		cJSON_AddBoolToObject(f, "roundtrip", round);
+		if (!round)
+			cJSON_AddStringToObject(f, "roundtrip_why", mine ? rwhy : "the editor cannot open it");
+		cJSON *ps = cJSON_AddArrayToObject(f, "problems");
+		for (int k = 0; k < c.nrows; k++) {
+			cJSON *p = cJSON_CreateObject();
+			cJSON_AddBoolToObject(p, "error", c.rows[k].error);
+			cJSON_AddStringToObject(p, "text", c.rows[k].text);
+			cJSON_AddNumberToObject(p, "x", c.rows[k].x);
+			cJSON_AddNumberToObject(p, "z", c.rows[k].z);
+			cJSON_AddItemToArray(ps, p);
+		}
+		cJSON_AddItemToArray(arr, f);
+		if (fail)
+			failed++;
+		else if (!c.taken || (strict && c.nnotes))
+			refused++;
+		else
+			taken++;
+		free(mine);
+		free(text);
+		check_free(&c);
+	}
+	printf("%d layouts: %d taken, %d refused%s, %d not checked or not read back the same%s\n", taken + refused + failed,
+	       taken, refused, strict ? " (a note too, with --strict)" : "", failed,
+	       skipped ? "; other .json files left out" : "");
+	cJSON_AddNumberToObject(report, "taken", taken);
+	cJSON_AddNumberToObject(report, "refused", refused);
+	cJSON_AddNumberToObject(report, "failed", failed);
+	if (out) {
+		char *t = cJSON_Print(report);
+		if (!t || !file_write(out, (uint8_t *)t, strlen(t))) {
+			fprintf(stderr, APP_EXE ": could not write %s\n", out);
+			failed++;
+		}
+		free(t);
+	}
+	cJSON_Delete(report);
+	if (!nnames) {
+		fprintf(stderr, APP_EXE ": no layout to check\n");
+		return 1;
+	}
+	return failed ? 1 : refused ? 3 : 0;
+}
+
+/* ---- --format ---- */
+
+int run_format(int argc, char **argv, int from)
+{
+	int bad = 0;
+	for (int i = from; i < argc; i++) {
+		char why[256];
+		size_t len = 0;
+		char *text = layout_read_file(argv[i], &len, why, sizeof why);
+		struct layout l;
+		if (!text || !layout_parse(text, &l, why, sizeof why)) {
+			printf("%s: not written: %s\n", argv[i], why);
+			free(text);
+			bad++;
+			continue;
+		}
+		char *mine = layout_write(&l);
+		layout_free(&l);
+		if (!strcmp(mine, text)) {
+			printf("%s: already in the editor's layout\n", argv[i]);
+		} else if (file_write(argv[i], (uint8_t *)mine, strlen(mine))) {
+			printf("%s: written in the editor's layout\n", argv[i]);
+		} else {
+			printf("%s: could not be written\n", argv[i]);
+			bad++;
+		}
+		free(mine);
+		free(text);
+	}
+	return bad ? 1 : 0;
+}
+
+/* ---- --selftest ---- */
+
+static int st_fails;
+
+static void st(bool ok, const char *what)
+{
+	printf("  %s  %s\n", ok ? "ok  " : "FAIL", what);
+	if (!ok)
+		st_fails++;
+}
+
+static char *read_all(const char *path)
+{
+	char why[64];
+	return layout_read_file(path, NULL, why, sizeof why);
+}
+
+int run_selftest(const char *path)
+{
+	st_fails = 0;
+	printf("Self-test on %s\n", path);
+	/* every starting layout in every skin: RQ MOD takes it */
+	int bad_starters = 0, nstarters = 0;
+	for (int s = 0; s < skin_count(); s++) {
+		for (int k = 1; k < START_COUNT; k++) {
+			char *t = starter_text(k, skin_name(s));
+			struct check c;
+			check_text(t, strlen(t), "rooms/starter.json", &c);
+			nstarters++;
+			if (!c.taken) {
+				bad_starters++;
+				printf("    %s in the %s skin: refused: %s\n", starter_titles[k], skin_name(s),
+				       c.nrows ? c.rows[0].text : "?");
+			}
+			check_free(&c);
+			free(t);
+		}
+	}
+	char line[160];
+	snprintf(line, sizeof line, "the starting layouts in every skin (%d): RQ MOD takes each%s", nstarters,
+	         G.h.red ? "" : " (no game: the props left out)");
+	st(!bad_starters, line);
+
+	/* a new room from the hall, written to the copy and opened */
+	char *hall = starter_text(START_HALL, "castle");
+	st(file_write(path, (uint8_t *)hall, strlen(hall)), "the hall written to the copy");
+	st(doc_open_path(path), "the copy opened");
+	st(UI.text && !strcmp(UI.text, hall), "opened, its text is the hall's");
+	st(!doc_dirty(), "opened, nothing changed");
+
+	/* painting, undo and redo */
+	char *before = xstrdup(UI.text);
+	st(grid_apply(TOOL_PAINT, SHAPE_BOX, 20, 18, 23, 20, false), "a box of floor painted");
+	st(doc_dirty() && strcmp(UI.text, before), "the box changed the text");
+	char *painted = xstrdup(UI.text);
+	doc_undo();
+	st(!strcmp(UI.text, before), "undo: the text before the box");
+	doc_redo();
+	st(!strcmp(UI.text, painted), "redo: the box again");
+	st(grid_apply(TOOL_PAINT, SHAPE_FILL, 21, 19, 21, 19, true), "a fill of solid over the box");
+	st(!layout_is_floor(&UI.doc, 21, 19), "the fill made the box solid");
+	doc_undo();
+	st(layout_is_floor(&UI.doc, 21, 19), "undo: the box's floor again");
+
+	/* a tile, a second patch of it, heights, the markers */
+	int castle = skin_find("castle"), carpet = -1;
+	for (int k = 0; k < skin_floors(castle); k++)
+		if (!strcmp(skin_floor_name(castle, k), "carpet"))
+			carpet = k;
+	UI.brush_tile = carpet;
+	UI.brush = layout_tile_char(&UI.doc, castle, carpet, false);
+	st(UI.brush == 'c', "the carpet's character is the hall's c");
+	char fresh = layout_tile_char(&UI.doc, castle, carpet, true);
+	st(fresh && fresh != 'c' && !strcmp(UI.doc.tile[(unsigned char)fresh], "carpet"), "a second patch takes a new character");
+	UI.brush = fresh;
+	st(grid_apply(TOOL_PAINT, SHAPE_LINE, 20, 20, 23, 20, false), "a line of the second patch");
+	st(strstr(UI.text, "carpet\", ") || strstr(UI.text, "\"carpet\" }"), "tiles names the second patch");
+	UI.level = '2';
+	st(grid_apply(TOOL_HEIGHT, SHAPE_CELL, 22, 19, 22, 19, false), "a height painted");
+	st(strstr(UI.text, "\"levels\"") != NULL, "levels written");
+	doc_undo();
+	st(strstr(UI.text, "\"levels\"") == NULL, "undo: no levels");
+	UI.facing = 'E';
+	st(grid_apply(TOOL_START, SHAPE_CELL, 22, 19, 22, 19, false), "the start moved");
+	st(strstr(UI.text, "\"start\": [22, 19, \"E\"]") != NULL, "the start written with its facing");
+	UI.exit_side = SIDE_W;
+	st(grid_apply(TOOL_EXIT, SHAPE_CELL, 20, 19, 20, 19, false), "a west exit placed");
+	st(strstr(UI.text, "\"W\": [20, 19]") != NULL, "the exit written");
+	st(grid_apply(TOOL_SPOT, SHAPE_CELL, 23, 18, 23, 18, false), "a spot added");
+	st(grid_apply(TOOL_SPOT, SHAPE_CELL, 23, 18, 23, 18, true), "the spot removed");
+	st(grid_apply(TOOL_WIDE, SHAPE_CELL, 21, 18, 21, 18, false), "a wide spot added");
+	st(UI.check.done, "checked after the changes");
+
+	/* saving, reading back, a change on disk */
+	st(doc_save(), "saved");
+	char *disk = read_all(path);
+	st(disk && !strcmp(disk, UI.text), "the file holds the text");
+	st(!doc_dirty(), "saved, nothing to save");
+	struct layout l;
+	char why[128];
+	st(disk && layout_parse(disk, &l, why, sizeof why), "the saved file reads");
+	char *again = disk ? layout_write(&l) : NULL;
+	st(again && !strcmp(again, disk), "written again, the same text");
+	layout_free(&l);
+	free(again);
+	free(disk);
+	char *other = starter_text(START_CROSS, "cave");
+	SDL_Delay(20);
+	st(file_write(path, (uint8_t *)other, strlen(other)), "the file changed on disk");
+	st(doc_poll_disk() && UI.modal == MODAL_NONE && !strcmp(UI.text, other), "a change on disk read again (nothing unsaved)");
+	st(!strcmp(UI.doc.skin, "cave") && !strstr(UI.text, "carpet"), "the cross in the Cave's skin, its carpet its floor");
+	st(grid_apply(TOOL_PAINT, SHAPE_CELL, 30, 30, 30, 30, false), "a cell painted");
+	SDL_Delay(20);
+	st(file_write(path, (uint8_t *)hall, strlen(hall)), "the file changed on disk again");
+	st(doc_poll_disk() && UI.modal == MODAL_CHANGED, "with changes unsaved, the window asks");
+	UI.modal = MODAL_NONE;
+
+	/* the skin changed: tiles kept where the skin has them, heights gone on a natural skin */
+	st(doc_open_path(path), "opened again");
+	UI.level = '3';
+	grid_apply(TOOL_HEIGHT, SHAPE_CELL, 25, 27, 25, 27, false);
+	doc_set_skin("malgrid");
+	st(!strstr(UI.text, "\"bricks\"") && strstr(UI.text, "\"levels\""), "Malgrid: its bricks its floor, the height kept");
+	doc_set_skin("forest");
+	st(!strstr(UI.text, "\"levels\""), "the Forest: no heights");
+	doc_undo();
+	doc_undo();
+	st(!strcmp(UI.doc.skin, "castle"), "undo: the Castle again");
+
+	/* a cell at the grid's corner: the rows grow to it */
+	st(grid_apply(TOOL_PAINT, SHAPE_CELL, 0, 49, 0, 49, false), "the north-west corner painted");
+	st(strstr(UI.text, "\"at\": [0, 49]") != NULL, "the rows begin at the corner");
+	st(grid_apply(TOOL_PAINT, SHAPE_CELL, 0, 49, 0, 49, true), "the corner solid again");
+
+	free(before);
+	free(painted);
+	free(hall);
+	free(other);
+	printf("%s: %d failed\n", st_fails ? "Self-test FAILED" : "Self-test passed", st_fails);
+	return st_fails ? 1 : 0;
+}

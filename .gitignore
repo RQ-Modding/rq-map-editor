@@ -1,0 +1,5 @@
+/build/
+/build-*/
+/subprojects/.wraplock
+# cglm, a clone of the engine's checkout (or what meson fetches from its wrap)
+/subprojects/cglm/
