@@ -10,6 +10,7 @@
 
 #include "system4.h"
 
+#include "rq_layout.h"
 #include "editor.h"
 
 /* A floor tile's colour by its place in the skin's list (0: the skin's floor). */
@@ -194,6 +195,8 @@ static void apply_cell(int tool, int x, int z, bool erase)
 		}
 		break;
 	}
+	case TOOL_WALL:
+		break;
 	}
 }
 
@@ -273,6 +276,16 @@ static void shape_cells(int tool, int shape, int x0, int z0, int x1, int z1, boo
 	}
 }
 
+/* A cell stroke's end: the corners placed by hand no longer on the floor's outline taken away, with a
+ * word, as RQ MOD would refuse them. */
+static void walls_after_cells(void)
+{
+	int gone = walls_keep_outline(&UI.doc);
+	if (gone)
+		ui_status("Taken away: %d corner%s placed by hand, no longer on the floor's outline (Undo puts %s back).", gone,
+		          gone == 1 ? "" : "s", gone == 1 ? "it" : "them");
+}
+
 static bool in_grid(int x, int z)
 {
 	return x >= 0 && x < GRID && z >= 0 && z < GRID;
@@ -284,6 +297,7 @@ bool grid_apply(int tool, int shape, int x0, int z0, int x1, int z1, bool erase)
 		return false;
 	doc_edit_begin();
 	shape_cells(tool, shape, x0, z0, x1, z1, erase);
+	walls_after_cells();
 	return doc_edit_end();
 }
 
@@ -672,6 +686,183 @@ static void draw_prop_ghost(ImDrawList *dl, V2 mouse)
 	draw_prop(dl, &p, &k, 0.45f, 0);
 }
 
+/* ---- the Rough walls tool: a natural skin's corners as handles ---- */
+
+/* A corner's point under the mouse: the grid's corner x,z and its point t (0 foot, 1 middle, 2 top). */
+struct wall_handle {
+	int x, z, t;
+};
+
+static struct {
+	bool drag, moving;
+	struct wall_handle h;   /* the handle taken */
+	V2 press;
+	double ge, gn;          /* the point from the mouse when taken (m) */
+	double ms;              /* the handles drawn at the last frame */
+} wd;
+
+double grid_walls_ms(void)
+{
+	return wd.ms;
+}
+
+/* The handle nearest a point of the grid (m) within reach (m); where points stand together, the foot
+ * before the middle before the top. */
+static bool wall_hit(double e, double n, double reach, struct wall_handle *out)
+{
+	int nc;
+	const struct rq_layout_corner *c = walls_shown(&UI.doc, &nc, NULL);
+	double best = reach * reach;
+	bool found = false;
+	for (int i = 0; i < nc; i++)
+		for (int t = 0; t < 3; t++) {
+			double de = c[i].e[t] - e, dn = c[i].n[t] - n, d = de * de + dn * dn;
+			if (d < best) {
+				best = d;
+				out->x = c[i].x;
+				out->z = c[i].z;
+				out->t = t;
+				found = true;
+			}
+		}
+	return found;
+}
+
+bool grid_wall_at(double e, double n, int *x, int *z, int *t)
+{
+	struct wall_handle h;
+	if (!wall_hit(e, n, 0.8, &h))
+		return false;
+	*x = h.x;
+	*z = h.z;
+	*t = h.t;
+	return true;
+}
+
+/* The left button takes a handle and drags it (one step of undo from the press to the release), the
+ * right puts its corner back to the builder's draw. */
+static void walls_mouse(bool hovered, bool space, V2 mouse, struct wall_handle *hover)
+{
+	struct layout *l = &UI.doc;
+	double e, n;
+	mouse_m(mouse, &e, &n);
+	double reach = fmax(0.3, S(8) / g.cell * 4);
+	struct wall_handle h = { -1, -1, -1 };
+	bool on = hovered && !wd.drag && walls_editable(l) && wall_hit(e, n, reach, &h);
+	*hover = on ? h : (struct wall_handle){ -1, -1, -1 };
+	const struct rq_layout_corner *hc = on || wd.drag ? walls_corner_at(l, on ? h.x : wd.h.x, on ? h.z : wd.h.z) : NULL;
+	if (hc && !space) {
+		int t = on ? h.t : wd.h.t;
+		igSetTooltip("Corner %d,%d, its %s: %.2f m into %s, %.2f m along the wall%s", hc->x, hc->z,
+		             hc->drop ? (const char *const[]){ "edge", "middle", "bottom" }[t] : WALL_POINTS[t], hc->into[t],
+		             hc->drop ? "the drop" : "the rock", hc->along[t], hc->given ? " (placed by hand)" : "");
+	}
+	if (hovered && !space && !wd.drag && igIsMouseClicked_Bool(ImGuiMouseButton_Left, false)) {
+		const struct rq_layout_corner *c = on ? walls_corner_at(l, h.x, h.z) : NULL;
+		if (c) {
+			UI.wall_x = h.x;
+			UI.wall_z = h.z;
+			wd.drag = true;
+			wd.moving = false;
+			wd.h = h;
+			wd.press = mouse;
+			wd.ge = c->e[h.t] - e;
+			wd.gn = c->n[h.t] - n;
+			doc_edit_begin();
+		} else {
+			UI.wall_x = UI.wall_z = -1;
+		}
+	} else if (wd.drag) {
+		bool down = igIsMouseDown_Nil(ImGuiMouseButton_Left);
+		if (down && !wd.moving && (fabsf(mouse.x - wd.press.x) >= 3 || fabsf(mouse.y - wd.press.y) >= 3))
+			wd.moving = true;
+		if (down && wd.moving && walls_move(l, wd.h.x, wd.h.z, wd.h.t, e + wd.ge, n + wd.gn))
+			text_again();
+		if (!down) {
+			wd.drag = false;
+			doc_edit_end();
+		}
+	}
+	if (on && igIsMouseClicked_Bool(ImGuiMouseButton_Right, false)) {
+		if (walls_find(l, h.x, h.z) >= 0) {
+			doc_edit_begin();
+			walls_remove(l, h.x, h.z);
+			doc_edit_end();
+		} else {
+			ui_status("The corner %d,%d is as the builder draws it.", h.x, h.z);
+		}
+	}
+}
+
+/* The corners: along each wall a line through its feet (where the floor ends), one through its
+ * middles and one through its tops (where the top begins); at each corner its three points, the ones
+ * the layout places filled, the chosen corner's ringed. Faded when the last check did not build the
+ * room. */
+static void draw_walls(ImDrawList *dl, const struct wall_handle *hover)
+{
+	int nc;
+	bool stale;
+	const struct rq_layout_corner *c = walls_shown(&UI.doc, &nc, &stale);
+	if (!c)
+		return;
+	float a = stale ? 0.45f : 1;
+	static int16_t at[(GRID + 1) * (GRID + 1)];
+	memset(at, 0xff, sizeof at);
+	for (int i = 0; i < nc; i++)
+		at[c[i].x + (GRID + 1) * c[i].z] = (int16_t)i;
+	const struct layout *l = &UI.doc;
+	ImU32 foot = col_a(C_ACCENT_HI, a), mid = col_a(C_TEXT, 0.35f * a), top = col_a(C_TEXT, 0.75f * a);
+	float wf = S(2.2f), wm = S(1), wt = S(1.5f);
+	/* the walls: an edge of the grid between a floor cell and a solid one, from corner i to corner j */
+	for (int i = 0; i < nc; i++) {
+		int x = c[i].x, z = c[i].z;
+		int j[2] = { -1, -1 };
+		if (x < GRID && layout_is_floor(l, x, z) != layout_is_floor(l, x, z - 1))
+			j[0] = at[x + 1 + (GRID + 1) * z];
+		if (z < GRID && layout_is_floor(l, x, z) != layout_is_floor(l, x - 1, z))
+			j[1] = at[x + (GRID + 1) * (z + 1)];
+		for (int k = 0; k < 2; k++) {
+			if (j[k] < 0)
+				continue;
+			const struct rq_layout_corner *o = &c[j[k]];
+			ImDrawList_AddLine(dl, at_m(c[i].e[2], c[i].n[2]), at_m(o->e[2], o->n[2]), top, wt);
+			ImDrawList_AddLine(dl, at_m(c[i].e[1], c[i].n[1]), at_m(o->e[1], o->n[1]), mid, wm);
+			ImDrawList_AddLine(dl, at_m(c[i].e[0], c[i].n[0]), at_m(o->e[0], o->n[0]), foot, wf);
+		}
+	}
+	if (g.cell < S(9))
+		return;
+	float r = g.cell * 0.11f;
+	r = r < S(2.5f) ? S(2.5f) : r > S(5) ? S(5) : r;
+	ImU32 ring = col_a(C_TEXT, 0.85f * a), hole = col_a(C_CHILD, a);
+	ImU32 given = col_a(C_ACCENT, a), given_ring = col_a(C_ACCENT_HI, a);
+	for (int i = 0; i < nc; i++) {
+		const struct rq_layout_corner *k = &c[i];
+		V2 p[3];
+		for (int t = 0; t < 3; t++)
+			p[t] = at_m(k->e[t], k->n[t]);
+		bool chosen = k->x == UI.wall_x && k->z == UI.wall_z;
+		ImDrawList_AddLine(dl, p[0], p[1], mid, wm);
+		ImDrawList_AddLine(dl, p[1], p[2], mid, wm);
+		if (chosen) {
+			/* the grid's corner it stands for, and a ring round its points */
+			V2 g0 = at_m(4.0 * k->x, 4.0 * k->z);
+			ImDrawList_AddLine(dl, g0, p[0], col_a(C_SEL_BAR, a), S(1));
+			ImDrawList_AddCircleFilled(dl, g0, S(2.5f), col_a(C_SEL_BAR, a), 0);
+		}
+		/* the top first, so a foot over it is the one taken */
+		for (int t = 2; t >= 0; t--) {
+			float rr = t == 0 ? r : r * 0.8f;
+			ImDrawList_AddCircleFilled(dl, p[t], rr, k->given ? given : hole, 0);
+			ImDrawList_AddCircle(dl, p[t], rr, k->given ? given_ring : ring, 0, S(1.2f));
+			if (chosen)
+				ImDrawList_AddCircle(dl, p[t], rr + S(2.5f), col_a(C_SEL_BAR, a), 0, S(1.5f));
+			if (hover->x == k->x && hover->z == k->z && hover->t == t)
+				ImDrawList_AddCircle(dl, p[t], rr + S(3.5f), col(C_ACCENT_HI), 0, S(2));
+		}
+	}
+}
+
 /* The game's stock room chosen as a shadow: its floor tinted where the layout is solid, its outline
  * over everything. */
 static void draw_shadow(ImDrawList *dl, int skin)
@@ -988,9 +1179,13 @@ void grid_draw(void)
 
 	/* the props: taken, placed and dragged by the mouse; else a stroke */
 	int prop_hover = -1;
+	struct wall_handle wall_hover = { -1, -1, -1 };
 	bool props = UI.tool == TOOL_PROP && !g.stroke;
+	bool walls = UI.tool == TOOL_WALL && !g.stroke;
 	if (props)
 		prop_mouse(hovered, space, mouse, hx, hz, &prop_hover);
+	else if (walls)
+		walls_mouse(hovered, space, mouse, &wall_hover);
 	else if (hovered && !space && hx >= 0 && !g.stroke
 	    && (igIsMouseClicked_Bool(ImGuiMouseButton_Left, false) || igIsMouseClicked_Bool(ImGuiMouseButton_Right, false))) {
 		g.stroke = true;
@@ -1018,6 +1213,7 @@ void grid_draw(void)
 			if ((g.shape == SHAPE_LINE || g.shape == SHAPE_BOX) && hx >= 0)
 				shape_cells(g.tool, g.shape, g.x0, g.z0, hx, hz, g.erase);
 			g.stroke = false;
+			walls_after_cells();
 			if (doc_edit_end())
 				UI.sel_x = UI.sel_z = -1;
 		}
@@ -1034,7 +1230,14 @@ void grid_draw(void)
 	g.props_ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
 	draw_marks(dl);
 	draw_problems(dl);
-	if (props) {
+	if (UI.tool == TOOL_WALL) {
+		t0 = SDL_GetPerformanceCounter();
+		draw_walls(dl, &wall_hover);
+		wd.ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+	}
+	if (walls) {
+		/* the handles are the tool's cursor */
+	} else if (props) {
 		if (hx >= 0 && hovered && prop_hover < 0 && !pd.drag && !space)
 			draw_prop_ghost(dl, mouse);
 	} else if (hx >= 0 || g.stroke)

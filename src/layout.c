@@ -20,7 +20,8 @@
 
 const char SIDE_CHARS[4] = { 'N', 'S', 'E', 'W' };
 const char *const KEY_NAMES[K_COUNT] = {
-	"$schema", "skin", "at", "cells", "levels", "tiles", "props", "scatter", "start", "exits", "spots", "wide",
+	"$schema", "skin", "at", "cells", "levels", "tiles", "props", "scatter", "rough", "seed", "corners", "start", "exits",
+	"spots", "wide",
 };
 
 /* ---- the skins ---- */
@@ -120,6 +121,9 @@ void layout_free(struct layout *l)
 {
 	cJSON_Delete(l->props);
 	cJSON_Delete(l->scatter);
+	cJSON_Delete(l->rough);
+	cJSON_Delete(l->seed);
+	cJSON_Delete(l->corners);
 	cJSON_Delete(l->extra);
 	for (int k = 0; k < K_COUNT; k++)
 		cJSON_Delete(l->raw[k]);
@@ -541,6 +545,18 @@ bool layout_parse(const char *text, struct layout *l, char *why, size_t n)
 			cJSON_Delete(l->scatter);
 			l->scatter = cJSON_Duplicate(k, true);
 			break;
+		case K_ROUGH:
+			cJSON_Delete(l->rough);
+			l->rough = cJSON_Duplicate(k, true);
+			break;
+		case K_SEED:
+			cJSON_Delete(l->seed);
+			l->seed = cJSON_Duplicate(k, true);
+			break;
+		case K_CORNERS:
+			cJSON_Delete(l->corners);
+			l->corners = cJSON_Duplicate(k, true);
+			break;
 		case K_START:
 			l->has_start = read_cell(k, &l->sx, &l->sz, &l->facing);
 			if (!l->has_start)
@@ -792,6 +808,28 @@ char *layout_write(const struct layout *l)
 	if (l->scatter) {
 		KEY(KEY_NAMES[K_SCATTER]);
 		put_value(&b, l->scatter);
+	}
+	if (l->rough) {
+		KEY(KEY_NAMES[K_ROUGH]);
+		put_value(&b, l->rough);
+	}
+	if (l->seed) {
+		KEY(KEY_NAMES[K_SEED]);
+		put_value(&b, l->seed);
+	}
+	if (l->corners) {
+		/* one corner a line, as the props */
+		KEY(KEY_NAMES[K_CORNERS]);
+		if (cJSON_IsArray(l->corners) && cJSON_GetArraySize(l->corners)) {
+			put(&b, "[");
+			for (const cJSON *c = l->corners->child; c; c = c->next) {
+				put(&b, "%s\n    ", c == l->corners->child ? "" : ",");
+				put_spaced(&b, c);
+			}
+			put(&b, "\n  ]");
+		} else {
+			put_value(&b, l->corners);
+		}
 	}
 	if (l->raw[K_START]) {
 		KEY(KEY_NAMES[K_START]);

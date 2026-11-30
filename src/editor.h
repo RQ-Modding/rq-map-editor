@@ -81,7 +81,7 @@ extern const char SIDE_CHARS[4];                /* "NSEW" */
 
 /* The keys of a layout, in the order the editor writes them. */
 enum key {
-	K_SCHEMA, K_SKIN, K_AT, K_CELLS, K_LEVELS, K_TILES, K_PROPS, K_SCATTER,
+	K_SCHEMA, K_SKIN, K_AT, K_CELLS, K_LEVELS, K_TILES, K_PROPS, K_SCATTER, K_ROUGH, K_SEED, K_CORNERS,
 	K_START, K_EXITS, K_SPOTS, K_WIDE, K_COUNT
 };
 extern const char *const KEY_NAMES[K_COUNT];
@@ -99,6 +99,7 @@ struct layout {
 	int nspots, spots[MAX_MARKS][2];
 	int nwide, wide[MAX_MARKS][2];
 	cJSON *props, *scatter;        /* kept as the file gives them */
+	cJSON *rough, *seed, *corners; /* a natural skin's walls (walls.c), kept as the file gives them */
 	cJSON *raw[K_COUNT];           /* a key the editor could not read, written back as it was */
 	cJSON *extra;                  /* keys RQ MOD does not know, in their order (an object), or NULL */
 	char note[256];                /* what reading changed (rows made one length), or "" */
@@ -168,6 +169,11 @@ struct check {
 	char skin[64];
 	int light_side, triangles, walls, top;
 	unsigned char bad[GRID * GRID];   /* 1 for a cell an error names */
+	/* a natural skin's corners as the builder drew them (rq_layout_corners), when it built the room */
+	struct rq_layout_corner *corners;
+	int ncorners;
+	int x0, z0, x1, z1;   /* the room's square */
+	double corners_ms;
 };
 
 /* Builds and checks a layout's text as RQ MOD does at its call (rb3d_layout_check on the game's
@@ -223,7 +229,7 @@ bool room_name_ok(const char *name);   /* letters, digits, - and _ */
 
 /* ---- the window (ui.c, grid.c) ---- */
 
-enum tool { TOOL_PAINT, TOOL_HEIGHT, TOOL_START, TOOL_EXIT, TOOL_SPOT, TOOL_WIDE, TOOL_PROP, TOOL_COUNT };
+enum tool { TOOL_PAINT, TOOL_HEIGHT, TOOL_START, TOOL_EXIT, TOOL_SPOT, TOOL_WIDE, TOOL_PROP, TOOL_WALL, TOOL_COUNT };
 enum shape { SHAPE_CELL, SHAPE_LINE, SHAPE_BOX, SHAPE_FILL, SHAPE_COUNT };
 /* What the middle of the window shows: the grid, the grid and the 3D view side by side, the 3D view. */
 enum view_mode { VIEW_GRID, VIEW_BOTH, VIEW_3D, VIEW_COUNT };
@@ -258,6 +264,7 @@ struct ui {
 	int prop_brush;             /* the skin's prop the Props tool places (props.c's skin_prop), or -1 */
 	int prop_sel;               /* the layout's prop chosen, or -1 */
 	char prop_face;             /* the face a --do paint= puts a wall's prop on */
+	int wall_x, wall_z;         /* the corner the Rough walls tool chose, or -1 */
 	/* the grid's view */
 	float zoom;                 /* pixels a cell at scale 1 */
 	float pan_x, pan_y;         /* the grid's middle's offset from the view's middle */
@@ -323,6 +330,10 @@ int grid_prop_place(double e, double n);
 bool grid_prop_move(int i, double e, double n);
 int grid_prop_at(double e, double n);
 double grid_props_ms(void);    /* the props drawn on the grid at the last frame */
+double grid_walls_ms(void);    /* the corners' handles drawn at the last frame */
+/* The Rough walls tool's handle at a point of the grid (metres), as the mouse finds it: whether one is
+ * there, its corner and point (0 foot, 1 middle, 2 top). */
+bool grid_wall_at(double e, double n, int *x, int *z, int *t);
 
 /* ---- the props (props.c) ---- */
 
@@ -378,6 +389,53 @@ int props_on_cell(const struct layout *l, int x, int z, char *out, size_t n);
 /* The props a skin lacks taken away (a kind it has not, or against a wall where it stands); how many. */
 int props_keep_skin(struct layout *l, int skin);
 double round_to(double v, double step);
+
+/* ---- a natural skin's walls by hand (walls.c) ---- */
+
+/* The layout's "rough" (1, the game's, without it), "seed" (0 without it) and "corners", each read as
+ * RQ MOD's builder reads them; set back to the default the key goes. */
+double walls_rough(const struct layout *l);
+void walls_set_rough(struct layout *l, double v);
+int walls_seed(const struct layout *l);
+void walls_set_seed(struct layout *l, int v);
+/* A corner the layout places by hand, as the file gives it. */
+struct hand {
+	int index;           /* in the layout's corners */
+	bool ok;             /* an object with at and into, each of the right kind, no other key */
+	int x, z;            /* the grid's corner: cell x,z's south-west corner */
+	double into[3], along[3];
+};
+bool walls_editable(const struct layout *l);   /* no corners, or a list of them */
+int walls_count(const struct layout *l);
+bool walls_get(const struct layout *l, int i, struct hand *out);
+int walls_find(const struct layout *l, int x, int z);   /* the corner given at x,z, or -1 */
+/* h written as the layout's corner at h->x, h->z, replacing the one there or added after the others,
+ * its numbers to the centimetre; along left out when 0. */
+void walls_put(struct layout *l, const struct hand *h);
+bool walls_remove(struct layout *l, int x, int z);
+int walls_remove_all(struct layout *l);
+bool walls_on_outline(const struct layout *l, int x, int z);
+/* The corners no longer on the floor's outline taken away (a cell stroke); how many. */
+int walls_keep_outline(struct layout *l);
+/* A skin whose walls are straight: rough and corners taken away; how many keys. */
+int walls_keep_skin(struct layout *l, int skin);
+
+/* The corners as RQ MOD's builder drew them at the last check that built the room (rq_layout_corners),
+ * the layout's own corners in their place from the layout as it is now; NULL when there are none or
+ * the cells or the skin changed since. *stale: the last check did not build the room (shown faded). */
+struct rq_layout_corner;
+struct check;
+void walls_took(const struct check *c, const struct layout *l);   /* a check made: its corners kept if it built */
+const struct rq_layout_corner *walls_shown(const struct layout *l, int *n, bool *stale);
+const struct rq_layout_corner *walls_corner_at(const struct layout *l, int x, int z);
+/* A corner's point t (0 foot, 1 middle, 2 top) moved to e, n (m east and north on the grid) as the
+ * builder's checks allow: within its reach and the room's square, the foot no further into the floor
+ * than RQ MOD takes, the points under and over it pushed to keep their order; the corner placed by
+ * hand from its drawn points when it was not. Whether the layout changed. */
+bool walls_move(struct layout *l, int x, int z, int t, double e, double n);
+/* The same for its numbers as the panel gives them: into for each point, along for each point. */
+bool walls_set(struct layout *l, int x, int z, const double into[3], const double along[3], int moved);
+extern const char *const WALL_POINTS[3];   /* "foot", "middle", "top" */
 
 /* ---- the 3D view (view3d.c) ---- */
 

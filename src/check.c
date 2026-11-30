@@ -6,6 +6,7 @@
  *   --format: files written in the editor's layout.
  *   --selftest: the editing calls tried on a copy (painting, undo, saving, a change on disk), and
  *            each starting layout built in each skin. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,6 +70,23 @@ static void check_run(const char *text, size_t len, const char *name, struct che
 		out->triangles = li.triangles;
 		out->walls = li.walls;
 		out->top = li.top;
+		out->x0 = li.x0;
+		out->z0 = li.z0;
+		out->x1 = li.x1;
+		out->z1 = li.z1;
+		/* a natural skin's corners as the builder drew them, for the Rough walls tool's handles */
+		if (li.rough) {
+			static struct rq_layout_corner all[(GRID + 1) * (GRID + 1)];
+			Uint64 t0 = SDL_GetPerformanceCounter();
+			int n = rq_layout_corners(r.layout, all, (GRID + 1) * (GRID + 1));
+			if (n > (GRID + 1) * (GRID + 1))
+				n = (GRID + 1) * (GRID + 1);
+			out->corners = n ? xmalloc((size_t)n * sizeof *out->corners) : NULL;
+			if (n)
+				memcpy(out->corners, all, (size_t)n * sizeof *out->corners);
+			out->ncorners = n;
+			out->corners_ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+		}
 	}
 	if (keep)
 		*keep = r;
@@ -92,6 +110,7 @@ void check_free(struct check *c)
 	for (int i = 0; i < c->nrows; i++)
 		free(c->rows[i].text);
 	free(c->rows);
+	free(c->corners);
 	memset(c, 0, sizeof *c);
 }
 
@@ -572,6 +591,108 @@ int run_selftest(const char *path)
 		doc_set_skin("castle");
 		st(!strstr(UI.text, "\"props\"") && !strstr(UI.text, "\"scatter\"") && strstr(UI.status, "Taken away: 2 props"),
 		   "the Castle: the rock and the tree taken away, and the scatter, which says nothing there");
+	}
+
+	/* a natural skin's walls by hand: the corners as the builder drew them; a straight wall's top found
+	 * under the mouse and dragged as the mouse drags it, kept within RQ MOD's reach; its foot kept out
+	 * of the floor and pushing the points over it; written one a line to the centimetre and put back;
+	 * the variation and the draw; a corner a stroke takes off the floor's outline taken away; the
+	 * Castle taking the walls' keys away */
+	if (G.h.red) {
+		doc_set_skin("cave");
+		int nc;
+		bool stale;
+		const struct rq_layout_corner *wc = walls_shown(&UI.doc, &nc, &stale);
+		st(wc && nc > 0 && !stale && UI.check.taken, "the Cave: its corners as the builder drew them, RQ MOD taking the room");
+		int k = -1;
+		for (int i = 0; wc && i < nc && k < 0; i++)
+			if (wc[i].kind == 's' && wc[i].deep && !wc[i].drop)
+				k = i;
+		st(k >= 0, "a straight wall's corner into rock two cells deep");
+		if (k >= 0) {
+			int x = wc[k].x, z = wc[k].z, gx = -1, gz = -1, gt = -1;
+			double ie = wc[k].ie, in = wc[k].in, e0 = 4.0 * x, n0 = 4.0 * z;
+			st(grid_wall_at(wc[k].e[2], wc[k].n[2], &gx, &gz, &gt) && gx == x && gz == z && gt == 2,
+			   "its top found under the mouse");
+			struct hand h;
+			doc_edit_begin();
+			bool moved = walls_move(&UI.doc, x, z, 2, e0 + 10 * ie, n0 + 10 * in);
+			doc_edit_end();
+			st(moved && walls_count(&UI.doc) == 1 && walls_get(&UI.doc, 0, &h) && h.x == x && h.z == z && h.into[2] == 2.99,
+			   "its top dragged 10 m into the rock: placed by hand 2.99 m in, within RQ MOD's 3");
+			st(UI.check.taken, "RQ MOD takes it");
+			char want[96];
+			snprintf(want, sizeof want, "\"corners\": [\n    { \"at\": [%d, %d], \"into\": [", x, z);
+			st(strstr(UI.text, want) != NULL, "written as a corner a line");
+			doc_edit_begin();
+			walls_move(&UI.doc, x, z, 0, e0 - 10 * ie, n0 - 10 * in);
+			doc_edit_end();
+			walls_get(&UI.doc, 0, &h);
+			st(h.into[0] == -0.6, "its foot dragged 10 m into the floor: 0.6 m in, as far as RQ MOD takes");
+			doc_edit_begin();
+			walls_move(&UI.doc, x, z, 0, e0 + 2.5 * ie, n0 + 2.5 * in);
+			doc_edit_end();
+			walls_get(&UI.doc, 0, &h);
+			st(h.into[0] == 2.5 && h.into[1] >= 2.5 && h.into[2] >= h.into[1], "its foot dragged 2.5 m into the rock: the middle "
+			   "and the top no nearer");
+			double into[3] = { 0.2, 1.5, 1 }, along[3] = { 0, 0, 0 };
+			doc_edit_begin();
+			walls_set(&UI.doc, x, z, into, along, 1);
+			doc_edit_end();
+			walls_get(&UI.doc, 0, &h);
+			st(h.into[0] == 0.2 && h.into[1] == 1.5 && h.into[2] == 1.5, "its middle set 1.5 m in: the top pushed with it");
+			doc_edit_begin();
+			st(walls_remove(&UI.doc, x, z), "put back");
+			doc_edit_end();
+			st(!walls_count(&UI.doc) && !strstr(UI.text, "\"corners\""), "put back: no corners left, no key");
+		}
+		doc_edit_begin();
+		walls_set_rough(&UI.doc, 0);
+		doc_edit_end();
+		wc = walls_shown(&UI.doc, &nc, &stale);
+		int bent = 0;
+		for (int i = 0; wc && i < nc; i++)
+			for (int t = 0; t < 3; t++)
+				bent += fabsf(wc[i].into[t]) > 0.001f || fabsf(wc[i].along[t]) > 0.001f;
+		st(wc && nc && !bent && strstr(UI.text, "\"rough\": 0,\n") && UI.check.taken,
+		   "the variation 0: every corner on its grid corner, \"rough\": 0");
+		doc_edit_begin();
+		walls_set_rough(&UI.doc, 1);
+		doc_edit_end();
+		st(!strstr(UI.text, "\"rough\""), "the variation 1, the game's: no key");
+		wc = walls_shown(&UI.doc, &nc, &stale);
+		float first = wc && nc ? wc[0].into[2] : 0;
+		doc_edit_begin();
+		walls_set_seed(&UI.doc, 7);
+		doc_edit_end();
+		wc = walls_shown(&UI.doc, &nc, &stale);
+		st(wc && nc && wc[0].into[2] != first && strstr(UI.text, "\"seed\": 7,\n") && UI.check.taken,
+		   "another draw (\"seed\": 7): the corners drawn again");
+		/* a corner placed by hand, then the floor painted all round it */
+		int o = -1;
+		for (int i = 0; wc && i < nc && o < 0; i++)
+			if (wc[i].kind == 'o')
+				o = i;
+		if (o >= 0) {
+			int x = wc[o].x, z = wc[o].z;
+			doc_edit_begin();
+			walls_move(&UI.doc, x, z, 0, wc[o].e[0], wc[o].n[0]);
+			walls_move(&UI.doc, x, z, 2, wc[o].e[2] + 0.1, wc[o].n[2]);
+			doc_edit_end();
+			st(walls_count(&UI.doc) == 1, "the floor's outer corner placed by hand");
+			UI.brush = '.';
+			UI.brush_tile = 0;
+			st(grid_apply(TOOL_PAINT, SHAPE_BOX, x - 1, z - 1, x, z, false) && !walls_count(&UI.doc)
+			   && strstr(UI.status, "Taken away: 1 corner placed by hand"), "the floor painted round it: taken away, with a word");
+			doc_undo();
+			st(walls_count(&UI.doc) == 1, "undo: back with its cells");
+		}
+		doc_set_skin("castle");
+		st(!strstr(UI.text, "\"corners\"") && strstr(UI.text, "\"seed\": 7") && strstr(UI.status, "the corners placed by hand")
+		   && UI.check.taken, "the Castle: the corners taken away, with a word (the draw kept)");
+		doc_edit_begin();
+		walls_set_seed(&UI.doc, 0);
+		doc_edit_end();
 	}
 
 	/* the game's stock rooms as a shadow: read from the game's walk meshes, the same cells in each

@@ -12,6 +12,7 @@
 #include "system4/file.h"
 
 #include "rb3d.h"
+#include "rq_layout.h"
 #include "editor.h"
 
 struct ui UI;
@@ -64,6 +65,7 @@ static void doc_check(void)
 	if (UI.text) {
 		struct rb3d_layout_result r;
 		check_text_keep(UI.text, strlen(UI.text), doc_name(), &UI.check, &r);
+		walls_took(&UI.check, &UI.doc);
 		view3d_take(&r);
 	} else {
 		view3d_take(NULL);
@@ -140,6 +142,8 @@ void doc_set_skin(const char *skin)
 {
 	doc_edit_begin();
 	int gone = layout_set_skin(&UI.doc, skin);
+	bool had_rough = UI.doc.rough != NULL, had_corners = UI.doc.corners != NULL;
+	int walls_gone = walls_keep_skin(&UI.doc, skin_find(skin));
 	doc_edit_end();
 	UI.prop_sel = -1;
 	if (UI.prop_brush >= skin_props(skin_find(skin)))
@@ -147,13 +151,19 @@ void doc_set_skin(const char *skin)
 	if (gone)
 		ui_status("Taken away: %d prop%s the %s skin lacks (Undo puts %s back).", gone, gone == 1 ? "" : "s",
 		          skin_title(skin_find(skin)), gone == 1 ? "it" : "them");
+	if (walls_gone)
+		ui_status("Taken away: %s, as the %s skin's walls are straight on the cells' sides (Undo puts %s back).",
+		          had_rough && had_corners ? "the walls' variation and the corners placed by hand"
+		                                   : had_rough ? "the walls' variation" : "the corners placed by hand",
+		          skin_title(skin_find(skin)), walls_gone == 1 ? "it" : "them");
 	int s = skin_find(skin);
 	if (UI.brush_tile >= skin_floors(s))
 		UI.brush_tile = 0;
 	if (UI.brush != '#')
 		UI.brush = layout_tile_char(&UI.doc, s, UI.brush_tile < 0 ? 0 : UI.brush_tile, false);
-	if (skin_rough(s) && UI.tool == TOOL_HEIGHT)
+	if ((skin_rough(s) && UI.tool == TOOL_HEIGHT) || (!skin_rough(s) && UI.tool == TOOL_WALL))
 		UI.tool = TOOL_PAINT;
+	UI.wall_x = UI.wall_z = -1;
 }
 
 /* The brush back on the skin's floor, as for a new file. */
@@ -161,9 +171,11 @@ static void tools_reset(void)
 {
 	UI.brush = '.';
 	UI.brush_tile = 0;
-	if (UI.tool == TOOL_HEIGHT && skin_rough(skin_find(UI.doc.skin)))
+	if ((UI.tool == TOOL_HEIGHT && skin_rough(skin_find(UI.doc.skin)))
+	    || (UI.tool == TOOL_WALL && !skin_rough(skin_find(UI.doc.skin))))
 		UI.tool = TOOL_PAINT;
 	UI.prop_sel = -1;
+	UI.wall_x = UI.wall_z = -1;
 	int n = skin_props(skin_find(UI.doc.skin));
 	if (UI.prop_brush >= n || UI.prop_brush < 0)
 		UI.prop_brush = n ? 0 : -1;
@@ -459,7 +471,7 @@ static void left_panel(void)
 }
 
 static const char *const TOOL_TITLES[TOOL_COUNT] = { "Floor and tiles", "Heights", "Start", "Exits", "Spots",
-                                                      "Wide spots", "Props" };
+                                                      "Wide spots", "Props", "Rough walls" };
 static const char *const SHAPE_TITLES[SHAPE_COUNT] = { "Cell", "Line", "Box", "Fill" };
 static const char *const SHAPE_KEYS[SHAPE_COUNT] = { "B", "L", "R", "F" };
 
@@ -748,6 +760,186 @@ static void props_tool(int skin)
 	igPopTextWrapPos();
 }
 
+/* ---- the Rough walls tool ---- */
+
+static int do_wall_t;   /* the chosen corner's point a --do wallto= drags */
+
+/* A change made by a slider or a field: drawn as it moves, one step of undo from its press to its
+ * release, then built and checked. Called after the item, with whether it changed; apply makes the
+ * change. */
+static void walls_slid(bool changed, void (*apply)(const void *), const void *arg)
+{
+	if (igIsItemActivated() && !UI.edit_before)
+		doc_edit_begin();
+	if (changed) {
+		bool once = !UI.edit_before;
+		if (once)
+			doc_edit_begin();
+		apply(arg);
+		doc_write();
+		if (once)
+			doc_edit_end();
+	}
+	if (igIsItemDeactivated() && UI.edit_before)
+		doc_edit_end();
+}
+
+static void apply_rough(const void *arg)
+{
+	walls_set_rough(&UI.doc, *(const double *)arg);
+}
+
+struct corner_numbers {
+	double into[3], along[3];
+	int moved;
+};
+
+static void apply_corner(const void *arg)
+{
+	const struct corner_numbers *c = arg;
+	walls_set(&UI.doc, UI.wall_x, UI.wall_z, c->into, c->along, c->moved);
+}
+
+static void walls_seed_to(int seed)
+{
+	doc_edit_begin();
+	walls_set_seed(&UI.doc, seed);
+	doc_edit_end();
+}
+
+static void walls_put_back(int x, int z)
+{
+	doc_edit_begin();
+	walls_remove(&UI.doc, x, z);
+	doc_edit_end();
+}
+
+static const char *corner_kind(const struct rq_layout_corner *c)
+{
+	if (c->drop)
+		return c->kind == 's' ? "a cliff's straight edge" : c->kind == 'o' ? "a cliff round the floor's corner"
+		                                                                   : "a cliff in the floor's corner";
+	return c->kind == 's' ? "a straight wall" : c->kind == 'o' ? "the floor's outer corner" : "the floor's inner corner";
+}
+
+static void walls_tool(int skin)
+{
+	struct layout *l = &UI.doc;
+	igPushTextWrapPos(0);
+	if (!skin_rough(skin)) {
+		igTextColored(colv(C_DIM), "The %s skin's walls are straight on the cells' sides.",
+		              skin >= 0 ? skin_title(skin) : l->skin);
+		igPopTextWrapPos();
+		return;
+	}
+	float w = S(150);
+	/* how much the walls vary */
+	float r = (float)walls_rough(l);
+	igSetNextItemWidth(w);
+	bool ch = igSliderFloat("Variation", &r, 0, 2, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	double rv = round_to(r, 0.05);
+	walls_slid(ch, apply_rough, &rv);
+	igSetItemTooltip("How far the walls stray from the cells' sides: 1 the game's (the default), 0 straight on them, "
+	                 "2 twice the game's (\"rough\").");
+	/* another draw */
+	int seed = walls_seed(l);
+	igSetNextItemWidth(w);
+	if (igInputInt("Draw", &seed, 1, 100, 0)) {
+		seed = seed < 0 ? 0 : seed > 999999 ? 999999 : seed;
+		if (seed != walls_seed(l))
+			walls_seed_to(seed);
+	}
+	igSetItemTooltip("Another draw of the same cells: the walls, the scattered props and the patches on the floor "
+	                 "and the top; 0 the builder's own (\"seed\").");
+	if (igButton("Another draw", v2(-1, 0)))
+		walls_seed_to(walls_seed(l) % 999999 + 1);
+	igSpacing();
+	/* the corners */
+	int n = walls_count(l), shown;
+	bool stale;
+	const struct rq_layout_corner *cs = walls_shown(l, &shown, &stale);
+	if (!walls_editable(l)) {
+		igTextColored(colv(C_BAD), "The layout's \"corners\" is not a list, which RQ MOD refuses: mend it in the file, or "
+		              "put them all back.");
+	} else if (!cs) {
+		igTextColored(colv(C_DIM), "The corners show once RQ MOD builds the room.");
+	} else if (stale) {
+		igTextColored(colv(C_WARN), "RQ MOD did not build the room at the last change: the corners are as it last drew "
+		              "them (the problems below say why; Undo, or put one back).");
+	}
+	igTextColored(colv(C_DIM), "%d of %d corner%s placed by hand", n, shown, shown == 1 ? "" : "s");
+	igBeginDisabled(!l->corners);
+	if (igButton("Put them all back", v2(-1, 0))) {
+		doc_edit_begin();
+		walls_remove_all(l);
+		doc_edit_end();
+	}
+	igEndDisabled();
+	igSetItemTooltip("Every corner as the builder draws it (\"corners\" taken away).");
+	igSpacing();
+	igTextColored(colv(C_FAINT), "Each corner of the floor's outline shows the wall's foot (where the floor ends), its "
+	              "middle and its top. Left button: take one and drag it. Right button: the corner back as the builder "
+	              "draws it.");
+	/* the corner chosen */
+	const struct rq_layout_corner *c = UI.wall_x >= 0 ? walls_corner_at(l, UI.wall_x, UI.wall_z) : NULL;
+	igSpacing();
+	igSeparator();
+	if (!c) {
+		UI.wall_x = UI.wall_z = -1;
+		igTextColored(colv(C_DIM), "Click a corner's point to change it.");
+		igPopTextWrapPos();
+		return;
+	}
+	igPushFont(F_BOLD, UI_SIZE);
+	igText("Corner %d,%d", c->x, c->z);
+	igPopFont();
+	igTextColored(colv(C_DIM), "%s, %s; %s", corner_kind(c),
+	              c->drop ? (c->deep ? "the drop two cells deep or more" : "the drop one cell wide")
+	                      : (c->deep ? "rock two cells deep or more" : "rock one cell wide"),
+	              c->given ? "placed by hand" : "as the builder draws it");
+	struct corner_numbers cn;
+	for (int t = 0; t < 3; t++) {
+		cn.into[t] = c->into[t];
+		cn.along[t] = c->along[t];
+	}
+	igPushID_Str("corner");
+	float into[3] = { c->into[0], c->into[1], c->into[2] }, along[3] = { c->along[0], c->along[1], c->along[2] };
+	igTextColored(colv(C_DIM), c->drop ? "Into the drop: edge, middle, bottom (m)" : "Into the rock: foot, middle, top (m)");
+	igSetNextItemWidth(-1);
+	ch = igDragFloat3("##into", into, 0.01f, -4, 4, "%.2f", 0);
+	cn.moved = 0;
+	for (int t = 0; t < 3; t++)
+		if (into[t] != c->into[t])
+			cn.moved = t;
+	for (int t = 0; t < 3; t++)
+		cn.into[t] = into[t];
+	walls_slid(ch, apply_corner, &cn);
+	igSetItemTooltip(c->kind == 's' ? "Across the wall from the corner; under 0 into the floor (%.1f at most)."
+	                                : "Along the diagonal from the corner; under 0 into the floor (%.1f at most).",
+	                 (double)-c->foot_min);
+	igTextColored(colv(C_DIM), "Along the wall (m)");
+	igSetNextItemWidth(-1);
+	ch = igDragFloat3("##along", along, 0.01f, -4, 4, "%.2f", 0);
+	for (int t = 0; t < 3; t++) {
+		cn.into[t] = c->into[t];
+		if (along[t] != c->along[t])
+			cn.moved = t;
+		cn.along[t] = along[t];
+	}
+	walls_slid(ch, apply_corner, &cn);
+	igSetItemTooltip("The way into the rock turned a quarter to the left, seen from above.");
+	igTextColored(colv(C_FAINT), "Within %.1f m %s of the corner, its foot at most %.1f m into the floor.",
+	              (double)(c->kind == 's' ? (c->ie != 0 ? c->reach_e : c->reach_n) : c->reach_e),
+	              c->kind == 's' ? "across" : "each way", (double)-c->foot_min);
+	igBeginDisabled(!c->given);
+	if (igButton("Put it back", v2(-1, 0)))
+		walls_put_back(c->x, c->z);
+	igEndDisabled();
+	igSetItemTooltip("As the builder draws it. Delete");
+	igPopID();
+	igPopTextWrapPos();
+}
+
 static void tools_panel(void)
 {
 	int skin = skin_find(UI.doc.skin);
@@ -765,13 +957,16 @@ static void tools_panel(void)
 	igSpacing();
 	heading("Tool");
 	for (int t = 0; t < TOOL_COUNT; t++) {
-		bool off = (t == TOOL_HEIGHT && skin_rough(skin)) || (t == TOOL_PROP && !skin_props(skin));
+		bool off = (t == TOOL_HEIGHT && skin_rough(skin)) || (t == TOOL_PROP && !skin_props(skin))
+		        || (t == TOOL_WALL && !skin_rough(skin));
 		igBeginDisabled(off);
 		if (igSelectable_Bool(TOOL_TITLES[t], UI.tool == t, 0, v2(0, 0)))
 			UI.tool = t;
 		igEndDisabled();
 		if (off && igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-			igSetTooltip(t == TOOL_PROP ? "The %s skin has no props." : "The %s skin's floor is all at 0 m.",
+			igSetTooltip(t == TOOL_PROP ? "The %s skin has no props."
+			             : t == TOOL_WALL ? "The %s skin's walls are straight on the cells' sides."
+			                              : "The %s skin's floor is all at 0 m.",
 			             skin >= 0 ? skin_title(skin) : UI.doc.skin);
 	}
 	igSpacing();
@@ -903,6 +1098,9 @@ static void tools_panel(void)
 		break;
 	case TOOL_PROP:
 		props_tool(skin);
+		break;
+	case TOOL_WALL:
+		walls_tool(skin);
 		break;
 	}
 	igSpacing();
@@ -1234,6 +1432,12 @@ static void keys(void)
 		else if (igIsKeyPressed_Bool(ImGuiKey_Escape, false))
 			UI.prop_sel = -1;
 	}
+	if (UI.tool == TOOL_WALL && UI.wall_x >= 0 && UI.text && !UI.edit_before) {
+		if (igIsKeyPressed_Bool(ImGuiKey_Delete, false))
+			walls_put_back(UI.wall_x, UI.wall_z);
+		else if (igIsKeyPressed_Bool(ImGuiKey_Escape, false))
+			UI.wall_x = UI.wall_z = -1;
+	}
 	if (igIsKeyPressed_Bool(ImGuiKey_B, false))
 		UI.shape = SHAPE_CELL;
 	if (igIsKeyPressed_Bool(ImGuiKey_L, false))
@@ -1266,6 +1470,7 @@ void ui_init(const char *game_dir, const char *mod_dir, const char *mod, const c
 	UI.exit_side = SIDE_N;
 	UI.prop_sel = -1;
 	UI.prop_face = 'N';
+	UI.wall_x = UI.wall_z = -1;
 	UI.zoom = 14;
 	UI.fit = true;
 	UI.hover_x = UI.hover_z = UI.sel_x = UI.sel_z = -1;
@@ -1397,7 +1602,7 @@ bool ui_do(const char *a)
 		return n >= 0;
 	}
 	if (!strcmp(key, "tool")) {
-		static const char *const t[TOOL_COUNT] = { "paint", "height", "start", "exit", "spot", "wide", "prop" };
+		static const char *const t[TOOL_COUNT] = { "paint", "height", "start", "exit", "spot", "wide", "prop", "wall" };
 		for (int i = 0; i < TOOL_COUNT; i++)
 			if (!strcmp(val, t[i]))
 				return UI.tool = i, true;
@@ -1581,6 +1786,120 @@ bool ui_do(const char *a)
 		}
 		fflush(stdout);
 		return true;
+	}
+	/* the rough walls: the variation, the draw, a corner's point taken at a point in metres and dragged,
+	 * its numbers set as the panel sets them, a corner put back, the corners printed */
+	if (!strcmp(key, "rough")) {
+		double v;
+		if (!UI.text || sscanf(val, "%lf", &v) != 1 || v < 0 || v > 2)
+			return false;
+		doc_edit_begin();
+		walls_set_rough(&UI.doc, v);
+		doc_edit_end();
+		return true;
+	}
+	if (!strcmp(key, "seed") || !strcmp(key, "anotherdraw")) {
+		int v = walls_seed(&UI.doc) % 999999 + 1;
+		if (!UI.text || (!strcmp(key, "seed") && (sscanf(val, "%d", &v) != 1 || v < 0 || v > 999999)))
+			return false;
+		walls_seed_to(v);
+		return true;
+	}
+	if (!strcmp(key, "corner")) {
+		int x, z;
+		if (!strcmp(val, "none"))
+			return UI.wall_x = UI.wall_z = -1, true;
+		if (sscanf(val, "%d,%d", &x, &z) != 2 || !walls_corner_at(&UI.doc, x, z))
+			return false;
+		UI.wall_x = x;
+		UI.wall_z = z;
+		return true;
+	}
+	if (!strcmp(key, "wallpoint")) {
+		for (int t = 0; t < 3; t++)
+			if (!strcmp(val, WALL_POINTS[t]))
+				return do_wall_t = t, true;
+		return false;
+	}
+	if (!strcmp(key, "grab")) {
+		double e, n;
+		int x, z, t;
+		if (!UI.text || sscanf(val, "%lf,%lf", &e, &n) != 2 || !grid_wall_at(e, n, &x, &z, &t))
+			return false;
+		UI.wall_x = x;
+		UI.wall_z = z;
+		do_wall_t = t;
+		return true;
+	}
+	if (!strcmp(key, "wallto")) {
+		double e, n;
+		if (!UI.text || UI.wall_x < 0 || sscanf(val, "%lf,%lf", &e, &n) != 2)
+			return false;
+		doc_edit_begin();
+		bool moved = walls_move(&UI.doc, UI.wall_x, UI.wall_z, do_wall_t, e, n);
+		doc_edit_end();
+		return moved;
+	}
+	if (!strcmp(key, "wallinto") || !strcmp(key, "wallalong")) {
+		double v[3];
+		const struct rq_layout_corner *c = UI.text && UI.wall_x >= 0 ? walls_corner_at(&UI.doc, UI.wall_x, UI.wall_z) : NULL;
+		if (!c || sscanf(val, "%lf,%lf,%lf", &v[0], &v[1], &v[2]) != 3)
+			return false;
+		struct corner_numbers cn = { .moved = 0 };
+		for (int t = 0; t < 3; t++) {
+			cn.into[t] = c->into[t];
+			cn.along[t] = c->along[t];
+		}
+		double *to = !strcmp(key, "wallinto") ? cn.into : cn.along;
+		for (int t = 0; t < 3; t++) {
+			if (v[t] != to[t])
+				cn.moved = t;
+			to[t] = v[t];
+		}
+		doc_edit_begin();
+		apply_corner(&cn);
+		return doc_edit_end();
+	}
+	if (!strcmp(key, "wallback")) {
+		if (!UI.text || UI.wall_x < 0 || walls_find(&UI.doc, UI.wall_x, UI.wall_z) < 0)
+			return false;
+		walls_put_back(UI.wall_x, UI.wall_z);
+		return true;
+	}
+	if (!strcmp(key, "wallsback")) {
+		if (!UI.text || !UI.doc.corners)
+			return false;
+		doc_edit_begin();
+		walls_remove_all(&UI.doc);
+		doc_edit_end();
+		return true;
+	}
+	if (!strcmp(key, "printwalls")) {
+		/* the corners as the tool shows them, with what they cost; "given": the layout's own alone */
+		bool only = !strcmp(val, "given");
+		int n;
+		bool stale;
+		const struct rq_layout_corner *c = walls_shown(&UI.doc, &n, &stale);
+		Uint64 t0 = SDL_GetPerformanceCounter();
+		int x, z, t;
+		for (int i = 0; i < 20; i++)
+			grid_wall_at(100, 100, &x, &z, &t);
+		double hit = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency() / 20;
+		printf("walls: rough %g, seed %d, %d of %d corners placed by hand%s, chosen %d,%d (%s); found by the builder in "
+		       "%.3f ms at the check, the handles drawn in %.3f ms, the handle under the mouse found in %.4f ms\n",
+		       walls_rough(&UI.doc), walls_seed(&UI.doc), walls_count(&UI.doc), n, stale ? " (not built: as last drawn)" : "",
+		       UI.wall_x, UI.wall_z, WALL_POINTS[do_wall_t], UI.check.corners_ms, grid_walls_ms(), hit);
+		for (int i = 0; c && i < n; i++) {
+			const struct rq_layout_corner *k = &c[i];
+			if (only && !k->given && !(k->x == UI.wall_x && k->z == UI.wall_z))
+				continue;
+			printf("  %d,%d %c%s%s%s into %.2f,%.2f,%.2f along %.2f,%.2f,%.2f at %.2f,%.2f %.2f,%.2f %.2f,%.2f "
+			       "reach %.1f,%.1f foot %.1f\n", k->x, k->z, k->kind, k->drop ? " drop" : "", k->deep ? " deep" : "",
+			       k->given ? " given" : "", k->into[0], k->into[1], k->into[2], k->along[0], k->along[1], k->along[2],
+			       k->e[0], k->n[0], k->e[1], k->n[1], k->e[2], k->n[2], k->reach_e, k->reach_n, k->foot_min);
+		}
+		fflush(stdout);
+		return c != NULL;
 	}
 	if (!strcmp(key, "skin"))
 		return skin_find(val) >= 0 && UI.text ? (doc_set_skin(val), true) : false;

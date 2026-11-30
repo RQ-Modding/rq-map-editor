@@ -27,6 +27,10 @@ What it does:
 - it places the skin's props, each drawn on its cell: a torch, a window or a door against a wall's
   face and moved along it, a rock, a tree or a stump standing in its cell, offset in it, sized and
   turned, on the floor or on the top; and it turns off the skin's own scattered props;
+- in the natural skins (the Cave's, the forests', the Mountain's...), it shows each corner of the
+  walls' outline as RQ MOD draws it, the wall's foot, middle and top, and moves them by hand within
+  what RQ MOD takes; it sets how much the walls vary, from straight on the cells' sides to twice the
+  game's, and draws them again another way;
 - it changes the skin, keeping each tile and each prop the new skin has;
 - it builds and checks the room after each change as RQ MOD does when a mod calls
   `rq.dungeon.room`, with RQ MOD's own builder on the game's files, and lists the problems in RQ
@@ -98,6 +102,23 @@ The tools are on the right:
   on the skins that scatter rocks, trees or grass, is the layout's `scatter`. A prop the skin does
   not have is marked on its cell; a skin changed takes away the props it lacks (Undo puts them
   back).
+- **Rough walls**, in the natural skins: each corner of the floor's outline as RQ MOD's builder
+  drew it at the last change, three points a corner: the wall's foot, where the floor ends (on a
+  gold line round the floor), its middle and its top, where the top begins (at the Mountain's
+  cliffs the edge, the middle and the bottom). The left button takes a point and drags it, the
+  right puts its corner back as the builder draws it; a corner placed by hand is filled, and is
+  the layout's `corners`. A point stays within what RQ MOD takes: within its reach into the rock
+  and along the wall, inside the room's square, the foot no further into the floor than 0.6 m (1.4
+  at the floor's outer corner), each point at least as far into the rock as the one under it (a
+  point dragged past another takes it along). Whether the walls fold round it is RQ MOD's to say,
+  with the cell, at the next check; until a change RQ MOD builds, the corners stay as it last drew
+  them, faded. The corner chosen has its numbers under the list (into the rock and along the wall,
+  for each point) and **Put it back** (Delete); **Put them all back** clears `corners`.
+  **Variation** is `rough`, how far the walls stray from the cells' sides: 1 the game's, 0 straight
+  on them, 2 twice the game's. **Draw** is `seed`, another draw of the same cells (the walls, the
+  scattered props, the patches on the floor and the top), **Another draw** the next. A stroke of
+  floor or solid that takes a corner placed by hand off the outline takes it away, with a line at
+  the top; a skin whose walls are straight takes `rough` and `corners` away (Undo puts them back).
 
 **The room** gives the floor cells and how many the start reaches, the spots, the props, and the
 room's size as built. **In the mod's Lua** is the line that gives the room to the game, such as
@@ -126,7 +147,7 @@ rq-map-editor --selftest FILE
   read back the same, 2 for a command line that makes no sense.
 - `--format` writes the files in the editor's layout.
 - `--shot` draws the window without showing it and saves it. `--do` does what the window's buttons
-  do first: `tool=paint|height|start|exit|spot|wide|prop`, `shape=cell|line|box|fill`,
+  do first: `tool=paint|height|start|exit|spot|wide|prop|wall`, `shape=cell|line|box|fill`,
   `brush=solid|floor|TILE`, `newpatch`, `level=0-9|^|>|v|<`, `facing=N|E|S|W`, `side=N|S|E|W`,
   `paint=X,Z[:X,Z]` and `erase=X,Z[:X,Z]` (a press there, or a drag between the two cells),
   `skin=NAME`, `undo`, `redo`, `open=REL`, `problem=N` (its row clicked), `zoom=PIXELS` (a cell's
@@ -137,13 +158,20 @@ rq-map-editor --selftest FILE
   `place=E,N` (the brush's prop placed as a click places it, at a point in metres east of the grid's
   west edge and north of its south edge), `pick=E,N`, `select=N|none`, `dragto=E,N`, and for the
   prop picked `propface=`, `propshift=M`, `propoffset=E,N`, `propsize=F|ACROSS,UP`,
-  `propturn=DEGREES|place`, `propmove=X,Z`, `delete`; `scatter=on|off`; and `print`,
+  `propturn=DEGREES|place`, `propmove=X,Z`, `delete`; `scatter=on|off`; the rough walls:
+  `rough=F`, `seed=N`, `anotherdraw`, `corner=X,Z|none` (the grid's corner chosen, cell X,Z's
+  south-west corner), `wallpoint=foot|middle|top`, `grab=E,N` (the point under a point in metres
+  taken, as a click takes it), `wallto=E,N` (the point taken dragged there), `wallinto=A,B,C` and
+  `wallalong=A,B,C` (the corner chosen's numbers, as the panel sets them), `wallback`, `wallsback`;
+  and `print`,
   `printproblems`, `printlua`, `print3d` (what the 3D view shows and what it cost), `printshadow`
   (the stock room's floor cells, a row a line from the north), `printprops` (each prop and where it
-  stands, and what drawing them cost) and `printkinds` (the skin's props) on stdout. `save` and
+  stands, and what drawing them cost), `printkinds` (the skin's props) and `printwalls[=given]`
+  (each corner of the walls' outline, or those placed by hand and the one chosen, and what they
+  cost) on stdout. `save` and
   `new=NAME:SKIN:START` write the mod's files; nothing else is saved. `frame` draws a frame before
   the actions after it (the 3D view loads its room as a frame draws it).
-- `--selftest` tries painting, undo, props, saving and changes on disk on FILE, builds each start in
+- `--selftest` tries painting, undo, props, the rough walls, saving and changes on disk on FILE, builds each start in
   each skin, and reads the game's 10 stock rooms of each skin's tileset. FILE must be a copy: it is
   written.
 

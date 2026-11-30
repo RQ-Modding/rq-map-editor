@@ -2,6 +2,57 @@
 
 Each version, newest first.
 
+## 0.4.0 (not released)
+
+A natural skin's walls by hand.
+
+- **Rough walls**, a tool of its own in the natural skins (the Cave's, the Water Cave's, the Snow's,
+  the forests', the Waterside's, the Mountain's): each corner of the floor's outline as RQ MOD's
+  builder drew it at the last change, its three points drawn on the grid: the wall's foot, where
+  the floor ends, on a gold line round the floor; its middle; its top, where the top begins, on a
+  pale line round the gold one. At the Mountain's cliffs they are the edge, the middle and the
+  bottom.
+  - The left button takes a point and drags it; the corner is then placed by hand (filled), the
+    layout's `corners`, its numbers to the centimetre. The right button puts it back as the builder
+    draws it. A press to a release is one step of undo; RQ MOD builds and checks the room at the
+    release.
+  - A point stays within what RQ MOD takes: within the corner's reach on each axis (across a
+    straight wall 3 m into deep rock and 1.7 m into a strip one cell wide, 1.6 m along it; at a
+    corner of the floor 3 m or 1.5 m each way; the cliffs' further), a centimetre inside it, and
+    inside the room's square; the foot at most 0.6 m into the floor (1.4 at the floor's outer
+    corner); each point at least as far into the rock as the one under it, a point dragged past
+    another taking it along (its place along the wall drawn in where that would take it past its
+    reach). Whether the walls fold round the corner is RQ MOD's to say at the check, with the
+    cell; until a change it builds, the corners stay as it last drew them, faded, with a line in the
+    panel.
+  - The corner chosen has its numbers under the list, into the rock and along the wall for each
+    point, its kind and its rock (two cells deep or one cell wide), and **Put it back** (Delete;
+    Escape lets it go). The point under the mouse names its corner and its numbers.
+  - **Variation** is the layout's `rough` (0 to 2, by 0.05; 1, the game's, writes nothing),
+    **Draw** its `seed` (0 to 999999; 0 writes nothing), **Another draw** the next seed. **Put them
+    all back** clears `corners`.
+- The layout's `rough`, `seed` and `corners` are read and written in RQ MOD's order (after
+  `scatter`), the corners one a line, `{ "at": [25, 14], "into": [-0.6, 0.2, 2.99], "along": 0.4 }`.
+- A stroke of floor or solid that takes a corner placed by hand off the floor's outline takes it
+  away, with a line at the top (not in the Waterside, whose stream past an exit RQ MOD counts as
+  floor to the outline: there RQ MOD's check names it). A skin whose walls are straight takes
+  `rough` and `corners` away, with a line; Undo puts them back.
+- `--do` takes `tool=wall`, `rough=`, `seed=`, `anotherdraw`, `corner=`, `wallpoint=`, `grab=`,
+  `wallto=`, `wallinto=`, `wallalong=`, `wallback` and `wallsback`, and prints with `printwalls`;
+  `--selftest` drags, sets and puts back a corner within RQ MOD's limits, sets the variation and the
+  draw, and paints the floor round a corner placed by hand.
+- Rance Browser's 3D library at RQ MOD 2.75.0's builder with `rough`, `seed`, `corners` and
+  `rq_layout_corners`, the corners as the builder drew them.
+
+Costs, measured on the Cave's cross (88 corners):
+
+- **A check** finds the corners as the builder drew them (`rq_layout_corners`) in 0.03 to 0.05 ms,
+  only in a natural skin; a built skin's check is as before.
+- **The grid** draws the corners' handles in 0.05 ms a frame, only with the Rough walls tool, and
+  finds the point under the mouse in under a microsecond.
+- **A drag** writes the layout's text at each move and builds the room once, at the release, as a
+  prop's drag does.
+
 ## 0.3.0 (not released)
 
 The props.
