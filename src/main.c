@@ -399,13 +399,19 @@ int main(int argc, char **argv)
 	char title[1600] = "", want_title[1600];
 	int code = 0;
 	/* A still window draws nothing: after the last event a few frames let Dear ImGui settle, then
-	 * the loop waits for the next event, or half a second for the check of the file on disk. */
+	 * the loop waits for the next event, waking each half second to look at the file on disk, and
+	 * draws again only for an event or a file changed. */
 	int awake = 8;
 	for (bool run = true; run; UI.frame++) {
 		SDL_Event ev;
 		bool wait = !fbo && awake <= 0 && !ui_animating();
-		int have = wait ? SDL_WaitEventTimeout(&ev, 500) : SDL_PollEvent(&ev);
-		if (have)
+		int have;
+		for (;;) {
+			have = wait ? SDL_WaitEventTimeout(&ev, 500) : SDL_PollEvent(&ev);
+			if (have || !wait || ui_poll_disk())
+				break;
+		}
+		if (have || wait)
 			awake = 8;
 		else if (awake > 0)
 			awake--;

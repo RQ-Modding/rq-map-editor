@@ -210,7 +210,7 @@ char layout_tile_char(struct layout *l, int skin, int k, bool fresh)
 	return 0;
 }
 
-void layout_set_skin(struct layout *l, const char *skin)
+int layout_set_skin(struct layout *l, const char *skin)
 {
 	int s = skin_find(skin);
 	snprintf(l->skin, sizeof l->skin, "%s", skin);
@@ -233,6 +233,12 @@ void layout_set_skin(struct layout *l, const char *skin)
 	/* a natural skin's floor is all at 0 m */
 	if (skin_rough(s))
 		memset(l->level, '0', sizeof l->level);
+	/* "scatter" says nothing on a skin that scatters nothing */
+	if (!skin_scatters(s)) {
+		cJSON_Delete(l->scatter);
+		l->scatter = NULL;
+	}
+	return props_editable(l) ? props_keep_skin(l, s) : 0;
 }
 
 int layout_mark_at(const struct layout *l, int x, int z, int *index)
@@ -628,6 +634,35 @@ static void put_value(struct buf *b, const cJSON *v)
 	free(t);
 }
 
+/* A value with a space after each comma and inside an object's braces ({ "kind": "torch", "at":
+ * [24, 27] }), its numbers and texts as cJSON prints them. */
+static void put_spaced(struct buf *b, const cJSON *v)
+{
+	if (cJSON_IsObject(v)) {
+		if (!v->child) {
+			put(b, "{}");
+			return;
+		}
+		put(b, "{ ");
+		for (const cJSON *k = v->child; k; k = k->next) {
+			put(b, "%s", k == v->child ? "" : ", ");
+			put_quoted(b, k->string);
+			put(b, ": ");
+			put_spaced(b, k);
+		}
+		put(b, " }");
+	} else if (cJSON_IsArray(v)) {
+		put(b, "[");
+		for (const cJSON *k = v->child; k; k = k->next) {
+			put(b, "%s", k == v->child ? "" : ", ");
+			put_spaced(b, k);
+		}
+		put(b, "]");
+	} else {
+		put_value(b, v);
+	}
+}
+
 /* A list of cells, eight a line. */
 static void put_cells(struct buf *b, int (*c)[2], int n)
 {
@@ -747,7 +782,7 @@ char *layout_write(const struct layout *l)
 			put(&b, "[");
 			for (const cJSON *p = l->props->child; p; p = p->next) {
 				put(&b, "%s\n    ", p == l->props->child ? "" : ",");
-				put_value(&b, p);
+				put_spaced(&b, p);
 			}
 			put(&b, "\n  ]");
 		} else {

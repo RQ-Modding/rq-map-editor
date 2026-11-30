@@ -2,6 +2,53 @@
 
 Each version, newest first.
 
+## 0.3.0 (not released)
+
+The props.
+
+- **Props**, a tool of its own: the skin's props, grouped against a wall, standing on the floor and
+  on the top, as the brush, each in a colour of its own. The left button places the brush's prop
+  where the mouse is, or picks the prop under it and drags it; the right button takes it away; a
+  press to a release is one step of undo.
+  - A wall's prop (a torch, a window, a door, a pillar, a plant, a poster, the Building's doors,
+    shutters and graffiti) goes against the wall nearest the mouse: of the floor cells round it, the
+    side whose neighbour is solid. A mesh slides along its face by its shift (-2 to 2 m, in steps of
+    0.05 m); a square of the wall's picture takes its whole face, or two for a double door.
+  - A standing prop (a rock, grass, a stump, a tree on the top) stands where the mouse puts it: its
+    cell and its offset from the cell's middle, in steps of 0.05 m, none within 0.25 m of it.
+  - The prop picked has its controls under the list: its face and shift, or its offset, its size
+    (one, or across and up apart, 0.1 to 4) and its turn (by its place, as RQ MOD turns a prop with
+    no turn, or -180 to 180 degrees). The grid draws it as it slides; the room is built and checked
+    when the slider is let go. Delete takes it away, Escape lets it go.
+  - On the grid a wall's prop is a bar along its face inside its cell, a standing one a disc of its
+    size (a triangle on the top) with a tick for its turn; the prop picked is framed, the one under
+    the mouse ringed, the brush's drawn faint where a click would put it, and a prop the skin does
+    not have marked on its cell. The cell under the mouse names its props at the top.
+- **Scatter the skin's props**, on the skins that scatter rocks, trees or grass: off writes
+  `"scatter": false`.
+- The props are written one a line, `{ "kind": "torch", "at": [21, 29], "face": "N" }`, their keys in
+  one order. A number the editor does not change and a key it does not know are kept as the file
+  gives them.
+- A skin changed takes away the props it lacks, and a `scatter` that says nothing on a skin that
+  scatters nothing, with a line at the top; Undo puts them back.
+- `--do` takes `tool=prop`, `prop=`, `brushface=`, `place=`, `pick=`, `select=`, `dragto=`,
+  `propface=`, `propshift=`, `propoffset=`, `propsize=`, `propturn=`, `propmove=`, `delete` and
+  `scatter=`, and prints with `printprops` and `printkinds`; `--selftest` places, finds, drags,
+  changes and takes away props in a built skin and a natural one.
+
+Costs, measured on a room with 1000 small rocks (RQ MOD takes 1024 at most):
+
+- **The grid** draws them in 0.43 to 0.75 ms a frame, and finds the prop under the mouse in 0.13 to
+  0.15 ms. A first try that walked the list by its index took 8.8 and 8.4 ms, as each step counted
+  the list from its start.
+- **A still window** draws nothing: 0 ms of CPU in 20 s on the 1000 rocks (16 ms, the timer's step,
+  at most). Since 0.1.0 the half-second wake that looks at the file on disk drew a whole frame, two
+  a second, under the timer's step on a small room but 16 to 31 ms in 6 s with the rocks; it now
+  looks at the file and draws only when it changed.
+- **A change** is checked by RQ MOD's builder in 18.6 to 22.0 ms with the 1000 rocks, 1.2 to 4.6 ms
+  on the hall's and the cross's few props; the room loads in the 3D view in 25 ms.
+- **The skins' props** are read from the builder's table once a skin.
+
 ## 0.2.0 (not released)
 
 The room in 3D beside the grid, and the game's own rooms under it.

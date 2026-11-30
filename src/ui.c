@@ -139,8 +139,14 @@ void doc_redo(void)
 void doc_set_skin(const char *skin)
 {
 	doc_edit_begin();
-	layout_set_skin(&UI.doc, skin);
+	int gone = layout_set_skin(&UI.doc, skin);
 	doc_edit_end();
+	UI.prop_sel = -1;
+	if (UI.prop_brush >= skin_props(skin_find(skin)))
+		UI.prop_brush = skin_props(skin_find(skin)) ? 0 : -1;
+	if (gone)
+		ui_status("Taken away: %d prop%s the %s skin lacks (Undo puts %s back).", gone, gone == 1 ? "" : "s",
+		          skin_title(skin_find(skin)), gone == 1 ? "it" : "them");
 	int s = skin_find(skin);
 	if (UI.brush_tile >= skin_floors(s))
 		UI.brush_tile = 0;
@@ -157,6 +163,10 @@ static void tools_reset(void)
 	UI.brush_tile = 0;
 	if (UI.tool == TOOL_HEIGHT && skin_rough(skin_find(UI.doc.skin)))
 		UI.tool = TOOL_PAINT;
+	UI.prop_sel = -1;
+	int n = skin_props(skin_find(UI.doc.skin));
+	if (UI.prop_brush >= n || UI.prop_brush < 0)
+		UI.prop_brush = n ? 0 : -1;
 }
 
 bool doc_open_path(const char *path)
@@ -312,6 +322,17 @@ static void guarded(int what)
 	}
 }
 
+/* The open file looked at on disk once a second at most (a still window wakes for it, and draws a
+ * frame only when the file changed). Whether it did. */
+bool ui_poll_disk(void)
+{
+	static Uint32 polled;
+	if (UI.shot || SDL_GetTicks() - polled < 1000 || UI.modal != MODAL_NONE)
+		return false;
+	polled = SDL_GetTicks();
+	return doc_poll_disk();
+}
+
 /* Whether the window moves on its own: the problem's cell pulsing for its first 90 frames. */
 bool ui_animating(void)
 {
@@ -438,11 +459,12 @@ static void left_panel(void)
 }
 
 static const char *const TOOL_TITLES[TOOL_COUNT] = { "Floor and tiles", "Heights", "Start", "Exits", "Spots",
-                                                      "Wide spots" };
+                                                      "Wide spots", "Props" };
 static const char *const SHAPE_TITLES[SHAPE_COUNT] = { "Cell", "Line", "Box", "Fill" };
 static const char *const SHAPE_KEYS[SHAPE_COUNT] = { "B", "L", "R", "F" };
 
 ImU32 tile_colour(int skin, int k);   /* grid.c */
+ImU32 prop_colour(const char *name, float alpha);
 
 static void swatch(ImU32 c)
 {
@@ -502,6 +524,230 @@ static void shadow_choice(int skin)
 	}
 }
 
+/* ---- the Props tool ---- */
+
+/* The prop chosen changed at once (a face, a box ticked): one step of undo. */
+static void prop_change(const struct prop *p)
+{
+	doc_edit_begin();
+	prop_put(&UI.doc, p);
+	doc_edit_end();
+}
+
+/* The prop chosen changed by a slider: drawn as it moves, one step of undo from its press to its
+ * release, then built and checked. */
+static void prop_slid(bool changed, const struct prop *p)
+{
+	if (igIsItemActivated() && !UI.edit_before)
+		doc_edit_begin();
+	if (changed) {
+		bool once = !UI.edit_before;
+		if (once)
+			doc_edit_begin();
+		prop_put(&UI.doc, p);
+		doc_write();
+		if (once)
+			doc_edit_end();
+	}
+	if (igIsItemDeactivated() && UI.edit_before)
+		doc_edit_end();
+}
+
+static void prop_take_away(void)
+{
+	doc_edit_begin();
+	prop_remove(&UI.doc, UI.prop_sel);
+	doc_edit_end();
+	UI.prop_sel = -1;
+}
+
+static void prop_kind_tip(const struct prop_kind *k)
+{
+	if (!igBeginItemTooltip())
+		return;
+	igPushTextWrapPos(S(320));
+	if (!k->free && k->mesh)
+		igText("One of the game's meshes, %.1f m along its wall; its shift moves it along the face.", k->width);
+	else if (!k->free)
+		igText("A square of the wall's picture over %d face%s of its wall.", k->faces, k->faces == 1 ? "" : "s");
+	else if (k->top)
+		igText("Stands on the top, in a solid cell of the room's square; %.1f m across.", k->width);
+	else
+		igText("Stands on the floor, %.1f m across.", k->width);
+	if (k->light)
+		igTextUnformatted("It lights the floor round it.", NULL);
+	if (k->scattered)
+		igTextUnformatted("The skin also scatters it over the room (Scatter, below).", NULL);
+	igPopTextWrapPos();
+	igEndTooltip();
+}
+
+static void props_tool(int skin)
+{
+	struct layout *l = &UI.doc;
+	int n = skin_props(skin);
+	if (UI.prop_brush >= n || (UI.prop_brush < 0 && n))
+		UI.prop_brush = n ? 0 : -1;
+	igPushTextWrapPos(0);
+	if (!props_editable(l)) {
+		igTextColored(colv(C_BAD), "The layout's \"props\" is not a list, which RQ MOD refuses: mend it in the file. The "
+		              "editor leaves it as it is.");
+		igPopTextWrapPos();
+		return;
+	}
+	if (!n) {
+		igTextColored(colv(C_DIM), "The %s skin has no props.", skin >= 0 ? skin_title(skin) : l->skin);
+		igPopTextWrapPos();
+		return;
+	}
+	static const char *const groups[3] = { "Against a wall", "Standing on the floor", "On the top" };
+	for (int gi = 0; gi < 3; gi++) {
+		bool any = false;
+		for (int k = 0; k < n; k++) {
+			struct prop_kind pk;
+			if (!skin_prop(skin, k, &pk) || (!pk.free ? 0 : pk.top ? 2 : 1) != gi)
+				continue;
+			if (!any)
+				igTextColored(colv(C_DIM), "%s", groups[gi]);
+			any = true;
+			swatch(prop_colour(pk.name, 1));
+			char label[96];
+			snprintf(label, sizeof label, "%s%s##prop%d", pk.name, pk.scattered ? "  (scattered too)" : "", k);
+			if (igSelectable_Bool(label, UI.prop_brush == k, 0, v2(0, 0)))
+				UI.prop_brush = k;
+			prop_kind_tip(&pk);
+		}
+	}
+	if (skin_scatters(skin)) {
+		igSpacing();
+		bool on = !cJSON_IsFalse(l->scatter);
+		if (igCheckbox("Scatter the skin's props", &on)) {
+			doc_edit_begin();
+			cJSON_Delete(l->scatter);
+			l->scatter = on ? NULL : cJSON_CreateFalse();
+			doc_edit_end();
+		}
+		igSetItemTooltip("RQ MOD scatters the skin's rocks, trees or grass over the room by its own rules, off the "
+		                 "markers; untick it for only the props placed here (\"scatter\": false).");
+	}
+	igSpacing();
+	struct prop_kind brush;
+	bool on_wall = skin_prop(skin, UI.prop_brush, &brush) && !brush.free;
+	igTextColored(colv(C_FAINT), "Left button: the prop %s, or take one and drag it. Right button: take it away.",
+	              on_wall ? "against the wall nearest the mouse" : "where the mouse points");
+	/* the prop chosen */
+	struct prop p;
+	if (UI.prop_sel >= 0 && !prop_get(l, UI.prop_sel, &p))
+		UI.prop_sel = -1;
+	igSpacing();
+	igSeparator();
+	if (UI.prop_sel < 0) {
+		int c = props_count(l);
+		igTextColored(colv(C_DIM), "%d prop%s placed. Click one to change it.", c, c == 1 ? "" : "s");
+		igPopTextWrapPos();
+		return;
+	}
+	struct prop_kind pk;
+	int ki = skin_prop_find(skin, p.kind);
+	bool known = ki >= 0 && skin_prop(skin, ki, &pk);
+	igPushFont(F_BOLD, UI_SIZE);
+	igText("%s on cell %d,%d", p.kind, p.x, p.z);
+	igPopFont();
+	if (!known)
+		igTextColored(colv(C_BAD), "The %s skin has no prop so named.", skin >= 0 ? skin_title(skin) : l->skin);
+	igPushID_Str("picked");
+	float w = S(150);
+	if (p.face) {
+		igTextColored(colv(C_DIM), "Against the face");
+		static const char fs[4] = { 'N', 'E', 'S', 'W' };
+		for (int f = 0; f < 4; f++) {
+			char label[8] = { fs[f], 0 };
+			if (f)
+				igSameLine(0, -1);
+			if (igRadioButton_Bool(label, p.face == fs[f]) && p.face != fs[f]) {
+				p.face = fs[f];
+				prop_change(&p);
+			}
+		}
+		if (known && pk.mesh) {
+			float s = (float)p.shift;
+			igSetNextItemWidth(w);
+			bool ch = igSliderFloat("Shift", &s, -2, 2, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+			if (ch) {
+				p.shift = round_to(s, 0.05);
+				p.has_shift = p.shift != 0;
+			}
+			prop_slid(ch, &p);
+			igSetItemTooltip("Along its face from the face's middle, -2 to 2 m: east on a north or south face, north on "
+			                 "an east or west one.");
+		}
+	} else {
+		float off[2] = { (float)p.east, (float)p.north };
+		igSetNextItemWidth(w);
+		bool ch = igDragFloat2("Offset", off, 0.05f, -6, 6, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+		if (ch) {
+			p.east = round_to(off[0], 0.05);
+			p.north = round_to(off[1], 0.05);
+			p.has_offset = p.east != 0 || p.north != 0;
+		}
+		prop_slid(ch, &p);
+		igSetItemTooltip("East and north of its cell's middle, -6 to 6 m. Dragging it on the grid sets it too.");
+		bool apart = p.nsize == 2;
+		if (igCheckbox("Across and up apart", &apart)) {
+			if (apart)
+				p.nsize = 2;
+			else {
+				p.up = p.across;
+				p.nsize = p.across == 1 ? 0 : 1;
+			}
+			prop_change(&p);
+		}
+		if (apart) {
+			float sz[2] = { (float)p.across, (float)p.up };
+			igSetNextItemWidth(w);
+			ch = igDragFloat2("Size", sz, 0.01f, 0.1f, 4, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (ch) {
+				p.across = round_to(sz[0], 0.05);
+				p.up = round_to(sz[1], 0.05);
+			}
+			prop_slid(ch, &p);
+		} else {
+			float s = (float)(p.nsize ? p.across : 1);
+			igSetNextItemWidth(w);
+			ch = igSliderFloat("Size", &s, 0.1f, 4, "%.2f", ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+			if (ch) {
+				p.across = p.up = round_to(s, 0.05);
+				p.nsize = p.across == 1 ? 0 : 1;
+			}
+			prop_slid(ch, &p);
+		}
+		igSetItemTooltip("Against the game's copy (1), 0.1 to 4.");
+		bool by_place = !p.has_turn;
+		if (igCheckbox("Turned by its place", &by_place)) {
+			p.has_turn = !by_place;
+			p.turn = 0;
+			prop_change(&p);
+		}
+		igSetItemTooltip("With no turn of its own RQ MOD turns it by its cell, as it turns the props it scatters.");
+		if (!by_place) {
+			float t = (float)p.turn;
+			igSetNextItemWidth(w);
+			ch = igSliderFloat("Turn", &t, -180, 180, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+			if (ch)
+				p.turn = round_to(t, 1);
+			prop_slid(ch, &p);
+			igSetItemTooltip("Degrees clockwise, seen from above, from the game's copy as it stands.");
+		}
+	}
+	if (p.other)
+		igTextColored(colv(C_WARN), "It has keys the editor does not know, kept as they are.");
+	if (igButton("Take it away", v2(-1, 0)))
+		prop_take_away();
+	igSetItemTooltip("Delete");
+	igPopID();
+	igPopTextWrapPos();
+}
+
 static void tools_panel(void)
 {
 	int skin = skin_find(UI.doc.skin);
@@ -519,13 +765,14 @@ static void tools_panel(void)
 	igSpacing();
 	heading("Tool");
 	for (int t = 0; t < TOOL_COUNT; t++) {
-		bool off = t == TOOL_HEIGHT && skin_rough(skin);
+		bool off = (t == TOOL_HEIGHT && skin_rough(skin)) || (t == TOOL_PROP && !skin_props(skin));
 		igBeginDisabled(off);
 		if (igSelectable_Bool(TOOL_TITLES[t], UI.tool == t, 0, v2(0, 0)))
 			UI.tool = t;
 		igEndDisabled();
 		if (off && igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-			igSetTooltip("The %s skin's floor is all at 0 m.", skin_title(skin));
+			igSetTooltip(t == TOOL_PROP ? "The %s skin has no props." : "The %s skin's floor is all at 0 m.",
+			             skin >= 0 ? skin_title(skin) : UI.doc.skin);
 	}
 	igSpacing();
 	igSeparator();
@@ -654,6 +901,9 @@ static void tools_panel(void)
 		              : "Wide spots: for a large object (the game takes 5). Left button: a wide spot. Right: none.");
 		igPopTextWrapPos();
 		break;
+	case TOOL_PROP:
+		props_tool(skin);
+		break;
 	}
 	igSpacing();
 	igSeparator();
@@ -668,9 +918,11 @@ static void tools_panel(void)
 		if (UI.check.done && UI.check.built)
 			igTextColored(colv(C_FAINT), "%d walls, a top of %d cells, %d triangles", UI.check.walls, UI.check.top,
 			              UI.check.triangles);
-		if (UI.doc.props)
-			igTextColored(colv(C_FAINT), "%d props (kept as the file gives them)",
-			              cJSON_IsArray(UI.doc.props) ? cJSON_GetArraySize(UI.doc.props) : 0);
+		if (UI.doc.props || skin_props(skin)) {
+			int np = props_count(&UI.doc);
+			igTextColored(colv(C_FAINT), "%d prop%s placed%s", np, np == 1 ? "" : "s",
+			              !skin_scatters(skin) ? "" : cJSON_IsFalse(UI.doc.scatter) ? ", none scattered" : ", the skin's scattered");
+		}
 	}
 	igSpacing();
 	heading("In the mod's Lua");
@@ -830,6 +1082,11 @@ static void top_bar(void)
 			snprintf(line + k, sizeof line - k, ", wide spot %d", idx + 1);
 		else if (m)
 			snprintf(line + k, sizeof line - k, ", the %c exit", m == 's' ? 'S' : m);
+		char on[240];
+		if (props_on_cell(&UI.doc, UI.hover_x, UI.hover_z, on, sizeof on)) {
+			k = strlen(line);
+			snprintf(line + k, sizeof line - k, ", %s", on);
+		}
 		if (UI.hover_x >= SQUARE_LO && UI.hover_x <= SQUARE_HI && UI.hover_z >= SQUARE_LO && UI.hover_z <= SQUARE_HI)
 			;
 		else {
@@ -971,6 +1228,12 @@ static void keys(void)
 		guarded(AFTER_NEW);
 	if (io->KeyCtrl || io->KeyAlt)
 		return;
+	if (UI.tool == TOOL_PROP && UI.prop_sel >= 0 && UI.text && !UI.edit_before) {
+		if (igIsKeyPressed_Bool(ImGuiKey_Delete, false))
+			prop_take_away();
+		else if (igIsKeyPressed_Bool(ImGuiKey_Escape, false))
+			UI.prop_sel = -1;
+	}
 	if (igIsKeyPressed_Bool(ImGuiKey_B, false))
 		UI.shape = SHAPE_CELL;
 	if (igIsKeyPressed_Bool(ImGuiKey_L, false))
@@ -1001,6 +1264,8 @@ void ui_init(const char *game_dir, const char *mod_dir, const char *mod, const c
 	UI.level = '1';
 	UI.facing = 'N';
 	UI.exit_side = SIDE_N;
+	UI.prop_sel = -1;
+	UI.prop_face = 'N';
 	UI.zoom = 14;
 	UI.fit = true;
 	UI.hover_x = UI.hover_z = UI.sel_x = UI.sel_z = -1;
@@ -1034,11 +1299,7 @@ void ui_init(const char *game_dir, const char *mod_dir, const char *mod, const c
 void ui_frame(void)
 {
 	ImGuiIO *io = igGetIO_Nil();
-	static Uint32 polled;
-	if (!UI.shot && SDL_GetTicks() - polled >= 1000 && UI.modal == MODAL_NONE) {
-		polled = SDL_GetTicks();
-		doc_poll_disk();
-	}
+	ui_poll_disk();
 	keys();
 	igSetNextWindowPos(v2(0, 0), 0, v2(0, 0));
 	igSetNextWindowSize(io->DisplaySize, 0);
@@ -1136,7 +1397,7 @@ bool ui_do(const char *a)
 		return n >= 0;
 	}
 	if (!strcmp(key, "tool")) {
-		static const char *const t[TOOL_COUNT] = { "paint", "height", "start", "exit", "spot", "wide" };
+		static const char *const t[TOOL_COUNT] = { "paint", "height", "start", "exit", "spot", "wide", "prop" };
 		for (int i = 0; i < TOOL_COUNT; i++)
 			if (!strcmp(val, t[i]))
 				return UI.tool = i, true;
@@ -1182,6 +1443,143 @@ bool ui_do(const char *a)
 		if (!UI.text || !two_cells(val, &x0, &z0, &x1, &z1))
 			return false;
 		grid_apply(UI.tool, UI.shape, x0, z0, x1, z1, !strcmp(key, "erase"));
+		return true;
+	}
+	/* the props: the brush, a prop placed, picked or dragged at a point in metres, the prop picked
+	 * changed, taken away, the skin's scatter */
+	if (!strcmp(key, "prop")) {
+		int k = skin_prop_find(skin, val);
+		return k >= 0 ? (UI.prop_brush = k, true) : false;
+	}
+	if (!strcmp(key, "brushface"))
+		return strlen(val) == 1 && strchr("NESW", val[0]) ? (UI.prop_face = val[0], true) : false;
+	if (!strcmp(key, "select")) {
+		struct prop p;
+		if (!strcmp(val, "none"))
+			return UI.prop_sel = -1, true;
+		int i = atoi(val) - 1;
+		return prop_get(&UI.doc, i, &p) ? (UI.prop_sel = i, true) : false;
+	}
+	if (!strcmp(key, "place") || !strcmp(key, "pick") || !strcmp(key, "dragto")) {
+		double e, n;
+		if (!UI.text || sscanf(val, "%lf,%lf", &e, &n) != 2)
+			return false;
+		if (!strcmp(key, "dragto"))
+			return UI.prop_sel >= 0 && grid_prop_move(UI.prop_sel, e, n);
+		int i = !strcmp(key, "place") ? grid_prop_place(e, n) : grid_prop_at(e, n);
+		UI.prop_sel = i;
+		return i >= 0;
+	}
+	if (!strcmp(key, "propface") || !strcmp(key, "propshift") || !strcmp(key, "propoffset") || !strcmp(key, "propsize")
+	    || !strcmp(key, "propturn") || !strcmp(key, "propmove")) {
+		struct prop p;
+		double a, b;
+		int x, z, c;
+		if (!UI.text || UI.prop_sel < 0 || !prop_get(&UI.doc, UI.prop_sel, &p))
+			return false;
+		if (!strcmp(key, "propface")) {
+			if (!p.face || strlen(val) != 1 || !strchr("NESW", val[0]))
+				return false;
+			p.face = val[0];
+		} else if (!strcmp(key, "propshift")) {
+			if (!p.face || sscanf(val, "%lf", &a) != 1)
+				return false;
+			p.shift = a;
+			p.has_shift = a != 0;
+		} else if (!strcmp(key, "propoffset")) {
+			if (p.face || sscanf(val, "%lf,%lf", &a, &b) != 2)
+				return false;
+			p.east = a;
+			p.north = b;
+			p.has_offset = a != 0 || b != 0;
+		} else if (!strcmp(key, "propsize")) {
+			if (p.face || (c = sscanf(val, "%lf,%lf", &a, &b)) < 1)
+				return false;
+			p.across = a;
+			p.up = c == 2 ? b : a;
+			p.nsize = c == 2 ? 2 : a == 1 ? 0 : 1;
+		} else if (!strcmp(key, "propturn")) {
+			if (p.face)
+				return false;
+			if (!strcmp(val, "place"))
+				p.has_turn = false, p.turn = 0;
+			else if (sscanf(val, "%lf", &a) == 1)
+				p.has_turn = true, p.turn = a;
+			else
+				return false;
+		} else {
+			if (sscanf(val, "%d,%d", &x, &z) != 2 || x < 0 || x >= GRID || z < 0 || z >= GRID)
+				return false;
+			p.x = x;
+			p.z = z;
+		}
+		prop_change(&p);
+		return true;
+	}
+	if (!strcmp(key, "delete")) {
+		struct prop p;
+		if (!UI.text || !prop_get(&UI.doc, UI.prop_sel, &p))
+			return false;
+		prop_take_away();
+		return true;
+	}
+	if (!strcmp(key, "scatter")) {
+		if (!UI.text || (strcmp(val, "on") && strcmp(val, "off")))
+			return false;
+		doc_edit_begin();
+		cJSON_Delete(UI.doc.scatter);
+		UI.doc.scatter = !strcmp(val, "on") ? NULL : cJSON_CreateFalse();
+		doc_edit_end();
+		return true;
+	}
+	if (!strcmp(key, "printkinds")) {
+		/* the skin's props as RQ MOD's builder gives them */
+		printf("skin %s: %d prop%s\n", skin >= 0 ? skin_name(skin) : "?", skin_props(skin), skin_props(skin) == 1 ? "" : "s");
+		struct prop_kind k;
+		for (int i = 0; skin_prop(skin, i, &k); i++)
+			printf("  %s: %s, %.2f m%s%s%s\n", k.name,
+			       !k.free ? (k.mesh ? "against a wall, a mesh" : k.faces == 2 ? "against a wall, two faces" : "against a wall, a tile")
+			               : k.top ? "on the top" : "standing", k.width, k.light ? ", lights" : "",
+			       k.scattered ? ", scattered" : "", i == UI.prop_brush ? " (the brush)" : "");
+		fflush(stdout);
+		return skin_props(skin) > 0;
+	}
+	if (!strcmp(key, "printprops")) {
+		/* each prop as the editor reads it, with its place on the grid in metres */
+		Uint64 t0 = SDL_GetPerformanceCounter();
+		for (int i = 0; i < 20; i++)
+			grid_prop_at(100, 100);
+		double hit = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency() / 20;
+		printf("props: %d, scatter %s, picked %d; drawn on the grid in %.3f ms, the prop under the mouse found in %.3f ms, "
+		       "checked in %.1f ms\n", props_count(&UI.doc), cJSON_IsFalse(UI.doc.scatter) ? "off" : "on", UI.prop_sel + 1,
+		       grid_props_ms(), hit, UI.check.ms);
+		int i = 0;
+		for (const cJSON *o = PROPS_FIRST(&UI.doc); o; o = o->next, i++) {
+			struct prop p;
+			struct prop_kind k;
+			bool ok = prop_read(o, i, &p);
+			int ki = skin_prop_find(skin, p.kind);
+			bool known = ki >= 0 && skin_prop(skin, ki, &k);
+			double e0, n0, e1, n1;
+			prop_place(&p, known ? &k : NULL, &e0, &n0, &e1, &n1);
+			printf("  %d %s at %d,%d", i + 1, p.kind[0] ? p.kind : "?", p.x, p.z);
+			if (p.face)
+				printf(" face %c", p.face);
+			if (p.has_shift)
+				printf(" shift %g", p.shift);
+			if (p.has_offset)
+				printf(" offset %g,%g", p.east, p.north);
+			if (p.nsize)
+				printf(" size %g,%g", p.across, p.up);
+			if (p.has_turn)
+				printf(" turn %g", p.turn);
+			if (p.face)
+				printf(" from %.2f,%.2f to %.2f,%.2f", e0, n0, e1, n1);
+			else
+				printf(" stands at %.2f,%.2f", e0, n0);
+			printf("%s%s\n", ok ? "" : " (not read)", known ? "" : " (not the skin's)");
+		}
+		fflush(stdout);
 		return true;
 	}
 	if (!strcmp(key, "skin"))

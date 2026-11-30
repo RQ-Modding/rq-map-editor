@@ -484,6 +484,96 @@ int run_selftest(const char *path)
 	st(strstr(UI.text, "\"at\": [0, 49]") != NULL, "the rows begin at the corner");
 	st(grid_apply(TOOL_PAINT, SHAPE_CELL, 0, 49, 0, 49, true), "the corner solid again");
 
+	/* the props: placed as a click places them (against the wall nearest the point), found, dragged,
+	 * painted on a cell, a key the editor does not know and a number it does not change kept, taken
+	 * away by a skin that lacks them, a standing one offset, sized and turned, the scatter */
+	{
+		int ca = skin_find("castle");
+		UI.prop_brush = skin_prop_find(ca, "torch");
+		int i = grid_prop_place(86.3, 119.6);
+		st(i == 0 && strstr(UI.text, "\"props\": [\n    { \"kind\": \"torch\", \"at\": [21, 29], \"face\": \"N\", \"shift\": 0.3 }\n  ]"),
+		   "a torch placed by the north wall nearest the point, 0.3 m along it, written a prop a line");
+		st(grid_prop_at(86.3, 119.9) == 0 && grid_prop_at(90, 110) < 0, "the torch found at its place, nothing elsewhere");
+		st(grid_prop_move(0, 98.02, 117.5) && strstr(UI.text, "{ \"kind\": \"torch\", \"at\": [24, 29], \"face\": \"N\" }"),
+		   "the torch dragged along the wall to 24,29, its shift 0 left out");
+		st(grid_prop_move(0, 81.5, 105.5) && strstr(UI.text, "\"at\": [20, 26], \"face\": \"W\", \"shift\": -0.5 }"),
+		   "dragged to the west wall: 20,26's west face, 0.5 m south of its middle");
+		UI.prop_brush = skin_prop_find(ca, "window");
+		UI.prop_face = 'N';
+		st(grid_apply(TOOL_PROP, SHAPE_CELL, 23, 29, 23, 29, false) && props_count(&UI.doc) == 2
+		   && strstr(UI.text, "{ \"kind\": \"window\", \"at\": [23, 29], \"face\": \"N\" }"), "a window painted on a cell's north face");
+		st(UI.check.done && UI.check.taken, "RQ MOD takes the torch and the window");
+		struct prop p;
+		doc_edit_begin();
+		cJSON *o = cJSON_GetArrayItem(UI.doc.props, 0);
+		cJSON_AddStringToObject(o, "glow", "red");
+		cJSON_DeleteItemFromObject(o, "shift");
+		cJSON_AddNumberToObject(o, "shift", -0.123456);
+		doc_edit_end();
+		st(prop_get(&UI.doc, 0, &p) && p.other && p.shift == -0.123456, "a key the editor does not know read, the shift as given");
+		p.face = 'N';
+		doc_edit_begin();
+		prop_put(&UI.doc, &p);
+		doc_edit_end();
+		st(strstr(UI.text, "\"face\": \"N\", \"shift\": -0.123456, \"glow\": \"red\" }") && !UI.check.taken,
+		   "its face written, the shift as given and the unknown key kept after the others (RQ MOD refuses it)");
+		doc_undo();
+		doc_undo();
+		st(!strstr(UI.text, "glow") && UI.check.taken, "undo twice: the torch as it was");
+		st(grid_apply(TOOL_PROP, SHAPE_CELL, 23, 29, 23, 29, true) && props_count(&UI.doc) == 1, "the window taken away by its cell");
+		doc_set_skin("cave");
+		st(!strstr(UI.text, "\"props\"") && strstr(UI.status, "Taken away: 1 prop the Cave skin lacks"),
+		   "the Cave: the torch taken away, said");
+		doc_undo();
+		st(strstr(UI.text, "\"torch\"") && !strcmp(UI.doc.skin, "castle"), "undo: the Castle and its torch");
+		UI.prop_sel = 0;
+		doc_edit_begin();
+		prop_remove(&UI.doc, 0);
+		doc_edit_end();
+		st(!strstr(UI.text, "\"props\""), "the last prop taken away: no props key");
+		doc_set_skin("cave");
+		int cave = skin_find("cave");
+		UI.prop_brush = skin_prop_find(cave, "rock");
+		i = grid_prop_place(98.1, 105.9);
+		st(i == 0 && strstr(UI.text, "{ \"kind\": \"rock\", \"at\": [24, 26] }"), "a rock placed near its cell's middle: no offset");
+		st(grid_prop_move(0, 99.23, 101.07) && strstr(UI.text, "{ \"kind\": \"rock\", \"at\": [24, 25], \"offset\": [1.25, -0.95] }"),
+		   "the rock dragged: 24,25, offset by 0.05 m steps");
+		st(prop_get(&UI.doc, 0, &p), "the rock read");
+		p.nsize = 2;
+		p.across = 1.5;
+		p.up = 0.5;
+		p.has_turn = true;
+		p.turn = -30;
+		doc_edit_begin();
+		prop_put(&UI.doc, &p);
+		doc_edit_end();
+		st(strstr(UI.text, "\"offset\": [1.25, -0.95], \"size\": [1.5, 0.5], \"turn\": -30 }") && UI.check.taken,
+		   "sized across and up and turned; RQ MOD takes it");
+		doc_edit_begin();
+		cJSON_Delete(UI.doc.scatter);
+		UI.doc.scatter = cJSON_CreateFalse();
+		doc_edit_end();
+		st(strstr(UI.text, "  ],\n  \"scatter\": false,\n") && UI.check.taken, "the scatter off: \"scatter\": false after the props");
+		st(doc_save(), "saved with its props");
+		char *saved = read_all(path);
+		struct layout back;
+		st(saved && layout_parse(saved, &back, why, sizeof why), "read back");
+		char *written = saved ? layout_write(&back) : NULL;
+		st(written && !strcmp(written, saved), "written again, the same text");
+		layout_free(&back);
+		free(written);
+		free(saved);
+		doc_set_skin("forest");
+		int forest = skin_find("forest");
+		UI.prop_brush = skin_prop_find(forest, "tree");
+		st(props_count(&UI.doc) == 1 && grid_prop_place(122, 114) == 1 && strstr(UI.text, "{ \"kind\": \"tree\", \"at\": [30, 28] }"),
+		   "the Forest keeps the rock; a tree on the top placed in a solid cell");
+		st(UI.check.taken, "RQ MOD takes the tree on the top");
+		doc_set_skin("castle");
+		st(!strstr(UI.text, "\"props\"") && !strstr(UI.text, "\"scatter\"") && strstr(UI.status, "Taken away: 2 props"),
+		   "the Castle: the rock and the tree taken away, and the scatter, which says nothing there");
+	}
+
 	/* the game's stock rooms as a shadow: read from the game's walk meshes, the same cells in each
 	 * built tileset, a natural one's own */
 	Uint64 t0 = SDL_GetPerformanceCounter();

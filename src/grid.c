@@ -54,7 +54,13 @@ static struct {
 	int x0, z0;         /* where the stroke began */
 	int lx, lz;         /* the last cell a freehand stroke painted */
 	int tool, shape;
+	double props_ms;    /* the props drawn at the last frame */
 } g;
+
+double grid_props_ms(void)
+{
+	return g.props_ms;
+}
 
 static V2 cell_min(int x, int z)
 {
@@ -144,6 +150,30 @@ static void apply_cell(int tool, int x, int z, bool erase)
 			l->ez[UI.exit_side] = z;
 		}
 		break;
+	case TOOL_PROP: {
+		if (!props_editable(l))
+			break;
+		if (erase) {
+			cJSON *next;
+			for (cJSON *o = (cJSON *)PROPS_FIRST(l); o; o = next) {
+				next = o->next;
+				struct prop p;
+				if (prop_read(o, 0, &p) && p.x == x && p.z == z)
+					cJSON_Delete(cJSON_DetachItemViaPointer(l->props, o));
+			}
+			if (l->props && !l->props->child) {
+				cJSON_Delete(l->props);
+				l->props = NULL;
+			}
+			UI.prop_sel = -1;
+			break;
+		}
+		struct prop_kind pk;
+		if (UI.prop_brush < 0 || !skin_prop(skin_find(l->skin), UI.prop_brush, &pk))
+			break;
+		UI.prop_sel = prop_add(l, pk.name, x, z, pk.free ? 0 : UI.prop_face);
+		break;
+	}
 	case TOOL_SPOT:
 	case TOOL_WIDE: {
 		int (*list)[2] = tool == TOOL_SPOT ? l->spots : l->wide;
@@ -284,6 +314,362 @@ static void arrow(ImDrawList *dl, V2 a, char toward, float k, ImU32 c)
 static char ramp_way(char c)
 {
 	return c == '^' ? 'N' : c == '>' ? 'E' : c == 'v' ? 'S' : c == '<' ? 'W' : 0;
+}
+
+/* ---- the props ---- */
+
+/* A point of the grid in metres (east of its west edge, north of its south edge) on the screen, and
+ * back. */
+static V2 at_m(double e, double n)
+{
+	return v2(g.o.x + (float)(e / 4) * g.cell, g.o.y + (float)(GRID - n / 4) * g.cell);
+}
+
+static void mouse_m(V2 p, double *e, double *n)
+{
+	*e = (p.x - g.o.x) / g.cell * 4;
+	*n = (GRID - (p.y - g.o.y) / g.cell) * 4;
+}
+
+/* A prop's colour on the grid by its name (a torch's flame, a door's wood, a tree's green), else by
+ * the word before its dash, else grey. */
+static const struct { const char *name; unsigned char r, g, b; } PROP_COLOURS[] = {
+	{ "torch", 255, 196, 72 }, { "window", 150, 204, 238 }, { "door", 158, 106, 62 }, { "pillar", 206, 206, 216 },
+	{ "plant", 92, 176, 84 }, { "poster", 226, 124, 164 }, { "double", 158, 106, 62 }, { "shutter", 136, 138, 150 },
+	{ "half", 136, 138, 150 }, { "graffiti", 206, 96, 206 }, { "rock", 156, 150, 144 }, { "tree", 44, 120, 56 },
+	{ "burnt", 82, 66, 52 }, { "grass", 128, 196, 84 }, { "flower", 234, 126, 176 }, { "stump", 138, 100, 62 },
+	{ "waterweed", 64, 156, 146 }, { "lotus", 116, 186, 124 }, { "pile", 156, 124, 84 }, { "firefly", 250, 242, 124 },
+	{ "fence", 176, 136, 84 }, { "cow", 244, 244, 244 }, { "house", 206, 156, 114 }, { "silo", 196, 196, 206 },
+	{ "daffodils", 244, 224, 84 },
+};
+
+ImU32 prop_colour(const char *name, float alpha)
+{
+	size_t len = strcspn(name, "-");
+	unsigned char r = 170, gg = 170, b = 170;
+	for (size_t i = 0; i < sizeof PROP_COLOURS / sizeof PROP_COLOURS[0]; i++) {
+		const char *c = PROP_COLOURS[i].name;
+		if (!strcmp(name, c) || (strlen(c) == len && !strncmp(name, c, len))) {
+			r = PROP_COLOURS[i].r, gg = PROP_COLOURS[i].g, b = PROP_COLOURS[i].b;
+			break;
+		}
+	}
+	return IM_COL32(r, gg, b, (int)(alpha * 255));
+}
+
+/* One prop: a wall's prop a bar along its face inside its cell, a standing prop a disc of its size
+ * (a triangle on the top), with a tick its turn's way when it has one. */
+static void draw_prop(ImDrawList *dl, const struct prop *p, const struct prop_kind *k, float alpha, int ring)
+{
+	double e0, n0, e1, n1;
+	prop_place(p, k, &e0, &n0, &e1, &n1);
+	ImU32 c = prop_colour(p->kind, alpha), dark = IM_COL32(20, 16, 12, (int)(alpha * 230));
+	ImU32 rc = ring == 2 ? col(C_ACCENT_HI) : col_a(C_TEXT, 0.8f);
+	if (p->face) {
+		float t = fmaxf(S(3), g.cell * 0.2f);
+		V2 a = at_m(e0, n0), b = at_m(e1, n1), in;
+		switch (p->face) {
+		case 'N': in = v2(0, t / 2 + 1); break;
+		case 'S': in = v2(0, -t / 2 - 1); break;
+		case 'E': in = v2(-t / 2 - 1, 0); break;
+		default:  in = v2(t / 2 + 1, 0); break;
+		}
+		a = v2(a.x + in.x, a.y + in.y);
+		b = v2(b.x + in.x, b.y + in.y);
+		ImDrawList_AddLine(dl, a, b, dark, t + S(2));
+		ImDrawList_AddLine(dl, a, b, c, t);
+		if (ring) {
+			float m = t / 2 + S(3);
+			V2 lo = v2(fminf(a.x, b.x) - m, fminf(a.y, b.y) - m), hi = v2(fmaxf(a.x, b.x) + m, fmaxf(a.y, b.y) + m);
+			ImDrawList_AddRect(dl, lo, hi, rc, 0, S(2), 0);
+		}
+		return;
+	}
+	V2 m = at_m(e0, n0);
+	float r = fmaxf(S(3), (float)(prop_radius(p, k) / 4) * g.cell);
+	if (k && k->top) {
+		V2 p1 = v2(m.x, m.y - r), p2 = v2(m.x - r * 0.87f, m.y + r * 0.5f), p3 = v2(m.x + r * 0.87f, m.y + r * 0.5f);
+		ImDrawList_AddTriangleFilled(dl, p1, p2, p3, c);
+		ImDrawList_AddTriangle(dl, p1, p2, p3, dark, S(1.5f));
+	} else {
+		ImDrawList_AddCircleFilled(dl, m, r, c, 0);
+		ImDrawList_AddCircle(dl, m, r, dark, 0, S(1.5f));
+	}
+	if (p->has_turn) {
+		/* clockwise from north, seen from above */
+		double a = p->turn * 3.14159265358979 / 180;
+		ImDrawList_AddLine(dl, m, v2(m.x + (float)sin(a) * r, m.y - (float)cos(a) * r), dark, S(2));
+	}
+	if (ring)
+		ImDrawList_AddCircle(dl, m, r + S(3), rc, 0, S(2));
+}
+
+static void draw_props(ImDrawList *dl, int skin, int hover)
+{
+	int i = 0;
+	for (const cJSON *o = PROPS_FIRST(&UI.doc); o; o = o->next, i++) {
+		struct prop p;
+		bool ok = prop_read(o, i, &p);
+		struct prop_kind k;
+		int ki = ok ? skin_prop_find(skin, p.kind) : -1;
+		bool known = ki >= 0 && skin_prop(skin, ki, &k);
+		if (!ok || !known) {
+			/* a prop the skin has not, or one the editor cannot read: its cell marked */
+			if (p.has_at) {
+				V2 a = cell_min(p.x, p.z);
+				ImDrawList_AddRect(dl, v2(a.x + 2, a.y + 2), v2(a.x + g.cell - 2, a.y + g.cell - 2), col(C_BAD), 0, S(2), 0);
+				if (g.cell >= 12)
+					text_mid(dl, a, g.cell * 0.6f, col(C_BAD), "?");
+			}
+			continue;
+		}
+		draw_prop(dl, &p, &k, 0.95f, i == UI.prop_sel ? 2 : i == hover ? 1 : 0);
+	}
+}
+
+static struct {
+	bool drag;          /* a prop held by the left button */
+	bool moving;        /* the mouse went 3 px from the press: the prop follows it */
+	int index;
+	V2 press;
+	double ge, gn;      /* a standing prop's place less the mouse's at the press */
+	double galong;      /* a wall's prop's middle along its face less the mouse's */
+} pd;
+
+/* The face of cell x, z nearest a point (metres). */
+static char nearest_face(int x, int z, double e, double n)
+{
+	double fe = e - 4.0 * x, fn = n - 4.0 * z;
+	double d[4] = { 4 - fn, fn, 4 - fe, fe };
+	static const char f[4] = { 'N', 'S', 'E', 'W' };
+	int best = 0;
+	for (int i = 1; i < 4; i++)
+		if (d[i] < d[best])
+			best = i;
+	return f[best];
+}
+
+static int clampi(int v, int lo, int hi)
+{
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* How far a point is from a cell's side (metres). */
+static double face_dist(int x, int z, char face, double e, double n)
+{
+	bool along_east = face == 'N' || face == 'S';
+	double line = face == 'N' ? 4.0 * z + 4 : face == 'S' ? 4.0 * z : face == 'E' ? 4.0 * x + 4 : 4.0 * x;
+	double across = along_east ? n - line : e - line;
+	double along = along_east ? e - (4.0 * x + 2) : n - (4.0 * z + 2);
+	double out = fabs(along) > 2 ? fabs(along) - 2 : 0;
+	return sqrt(across * across + out * out);
+}
+
+/* A wall's prop at a point: against the wall nearest it, a floor cell's side whose neighbour is solid,
+ * of the cells round the point (else the cell under it and its nearest side), a mesh's shift along
+ * the face. */
+static void wall_at(struct prop *p, const struct prop_kind *k, double e, double n, double galong)
+{
+	int cx = clampi((int)floor(e / 4), 0, GRID - 1), cz = clampi((int)floor(n / 4), 0, GRID - 1);
+	p->x = cx;
+	p->z = cz;
+	p->face = nearest_face(cx, cz, e, n);
+	static const int dx[4] = { 0, 0, 1, -1 }, dz[4] = { 1, -1, 0, 0 };
+	static const char sides[4] = { 'N', 'S', 'E', 'W' };
+	double best = 1e9;
+	for (int z = cz - 1; z <= cz + 1; z++)
+		for (int x = cx - 1; x <= cx + 1; x++) {
+			if (!in_grid(x, z) || !layout_is_floor(&UI.doc, x, z))
+				continue;
+			for (int s = 0; s < 4; s++) {
+				if (in_grid(x + dx[s], z + dz[s]) && layout_is_floor(&UI.doc, x + dx[s], z + dz[s]))
+					continue;
+				double d = face_dist(x, z, sides[s], e, n);
+				if (d < best - 1e-9) {
+					best = d;
+					p->x = x;
+					p->z = z;
+					p->face = sides[s];
+				}
+			}
+		}
+	if (k->mesh) {
+		double along = (p->face == 'N' || p->face == 'S' ? e - (4.0 * p->x + 2) : n - (4.0 * p->z + 2)) + galong;
+		along = round_to(along < -2 ? -2 : along > 2 ? 2 : along, 0.05);
+		p->has_shift = along != 0;
+		p->shift = along;
+	}
+}
+
+/* A standing prop at a point: the cell under it, its offset from the cell's middle (none near it). */
+static void stand_at(struct prop *p, double e, double n)
+{
+	p->x = clampi((int)floor(e / 4), 0, GRID - 1);
+	p->z = clampi((int)floor(n / 4), 0, GRID - 1);
+	double oe = round_to(e - (4.0 * p->x + 2), 0.05), on = round_to(n - (4.0 * p->z + 2), 0.05);
+	if (fabs(oe) < 0.25 && fabs(on) < 0.25)
+		oe = on = 0;
+	p->has_offset = oe != 0 || on != 0;
+	p->east = oe;
+	p->north = on;
+}
+
+static void text_again(void)
+{
+	free(UI.text);
+	UI.text = layout_write(&UI.doc);
+}
+
+/* The brush's prop added at a point (metres) as a click adds it: a standing one there, a wall's one
+ * against the face nearest it. Its index, or -1. */
+static int place_brush(struct layout *l, int skin, double e, double n)
+{
+	struct prop_kind k;
+	if (UI.prop_brush < 0 || !skin_prop(skin, UI.prop_brush, &k))
+		return -1;
+	struct prop p = { 0 };
+	snprintf(p.kind, sizeof p.kind, "%s", k.name);
+	p.across = p.up = 1;
+	if (k.free)
+		stand_at(&p, e, n);
+	else
+		wall_at(&p, &k, e, n, 0);
+	p.index = prop_add(l, p.kind, p.x, p.z, p.face);
+	return p.index >= 0 && prop_put(l, &p) ? p.index : -1;
+}
+
+/* A prop moved as a drag moves it: a standing one's place to the point, a wall's one against the face
+ * nearest it with its middle there. */
+static bool move_to(struct layout *l, int skin, int i, double e, double n)
+{
+	struct prop p;
+	struct prop_kind k;
+	if (!prop_get(l, i, &p))
+		return false;
+	int ki = skin_prop_find(skin, p.kind);
+	if (!p.face)
+		stand_at(&p, e, n);
+	else if (ki >= 0 && skin_prop(skin, ki, &k))
+		wall_at(&p, &k, e, n, 0);
+	else
+		return false;
+	return prop_put(l, &p);
+}
+
+int grid_prop_place(double e, double n)
+{
+	struct layout *l = &UI.doc;
+	if (!UI.text || !props_editable(l))
+		return -1;
+	doc_edit_begin();
+	int i = place_brush(l, skin_find(l->skin), e, n);
+	doc_edit_end();
+	return i;
+}
+
+bool grid_prop_move(int i, double e, double n)
+{
+	struct layout *l = &UI.doc;
+	if (!UI.text || !props_editable(l))
+		return false;
+	doc_edit_begin();
+	bool ok = move_to(l, skin_find(l->skin), i, e, n);
+	doc_edit_end();
+	return ok;
+}
+
+int grid_prop_at(double e, double n)
+{
+	return prop_hit(&UI.doc, skin_find(UI.doc.skin), e, n, 0.4);
+}
+
+/* The Props tool on the mouse: the left button takes the prop under it (or places the brush's) and
+ * drags it, the right button takes the prop under it away. A press to a release is one step of undo. */
+static void prop_mouse(bool hovered, bool space, V2 mouse, int hx, int hz, int *hover)
+{
+	struct layout *l = &UI.doc;
+	int skin = skin_find(l->skin);
+	double e, n;
+	mouse_m(mouse, &e, &n);
+	double reach = fmax(0.4, S(7) / g.cell * 4);
+	*hover = -1;
+	if (!props_editable(l))
+		return;
+	if (hovered && !pd.drag)
+		*hover = prop_hit(l, skin, e, n, reach);
+	if (hovered && !space && !pd.drag && igIsMouseClicked_Bool(ImGuiMouseButton_Left, false)) {
+		int hit = *hover;
+		doc_edit_begin();
+		struct prop_kind k;
+		if (hit < 0 && hx >= 0) {
+			hit = place_brush(l, skin, e, n);
+			text_again();
+		}
+		if (hit >= 0) {
+			UI.prop_sel = hit;
+			pd.drag = true;
+			pd.moving = false;
+			pd.index = hit;
+			pd.press = mouse;
+			struct prop p;
+			prop_get(l, hit, &p);
+			int ki = skin_prop_find(skin, p.kind);
+			bool known = ki >= 0 && skin_prop(skin, ki, &k);
+			double e0, n0, e1, n1;
+			prop_place(&p, known ? &k : NULL, &e0, &n0, &e1, &n1);
+			pd.ge = e0 - e;
+			pd.gn = n0 - n;
+			pd.galong = p.face == 'N' || p.face == 'S' ? (e0 + e1) / 2 - e : (n0 + n1) / 2 - n;
+		} else {
+			UI.prop_sel = -1;
+			doc_edit_end();
+		}
+	} else if (pd.drag) {
+		bool down = igIsMouseDown_Nil(ImGuiMouseButton_Left);
+		if (down && !pd.moving && (fabsf(mouse.x - pd.press.x) >= 3 || fabsf(mouse.y - pd.press.y) >= 3))
+			pd.moving = true;
+		struct prop p;
+		struct prop_kind k;
+		if (down && pd.moving && prop_get(l, pd.index, &p)) {
+			int ki = skin_prop_find(skin, p.kind);
+			if (!p.face)
+				stand_at(&p, e + pd.ge, n + pd.gn);
+			else if (ki >= 0 && skin_prop(skin, ki, &k))
+				wall_at(&p, &k, e, n, pd.galong);
+			if (prop_put(l, &p))
+				text_again();
+		}
+		if (!down) {
+			pd.drag = false;
+			doc_edit_end();
+		}
+	}
+	if (hovered && !pd.drag && igIsMouseClicked_Bool(ImGuiMouseButton_Right, false) && *hover >= 0) {
+		doc_edit_begin();
+		prop_remove(l, *hover);
+		doc_edit_end();
+		UI.prop_sel = -1;
+		*hover = -1;
+	}
+}
+
+/* Where the brush's prop would go under the mouse, faint. */
+static void draw_prop_ghost(ImDrawList *dl, V2 mouse)
+{
+	int skin = skin_find(UI.doc.skin);
+	struct prop_kind k;
+	if (UI.prop_brush < 0 || !skin_prop(skin, UI.prop_brush, &k))
+		return;
+	double e, n;
+	mouse_m(mouse, &e, &n);
+	struct prop p = { 0 };
+	snprintf(p.kind, sizeof p.kind, "%s", k.name);
+	p.across = p.up = 1;
+	if (k.free)
+		stand_at(&p, e, n);
+	else
+		wall_at(&p, &k, e, n, 0);
+	draw_prop(dl, &p, &k, 0.45f, 0);
 }
 
 /* The game's stock room chosen as a shadow: its floor tinted where the layout is solid, its outline
@@ -600,8 +986,12 @@ void grid_draw(void)
 		UI.pan_y += io->MouseDelta.y / CORE.scale;
 	}
 
-	/* a stroke */
-	if (hovered && !space && hx >= 0 && !g.stroke
+	/* the props: taken, placed and dragged by the mouse; else a stroke */
+	int prop_hover = -1;
+	bool props = UI.tool == TOOL_PROP && !g.stroke;
+	if (props)
+		prop_mouse(hovered, space, mouse, hx, hz, &prop_hover);
+	else if (hovered && !space && hx >= 0 && !g.stroke
 	    && (igIsMouseClicked_Bool(ImGuiMouseButton_Left, false) || igIsMouseClicked_Bool(ImGuiMouseButton_Right, false))) {
 		g.stroke = true;
 		g.erase = igIsMouseClicked_Bool(ImGuiMouseButton_Right, false);
@@ -639,9 +1029,15 @@ void grid_draw(void)
 	int skin = skin_find(UI.doc.skin);
 	draw_cells(dl, skin);
 	draw_shadow(dl, skin);
+	Uint64 t0 = SDL_GetPerformanceCounter();
+	draw_props(dl, skin, prop_hover);
+	g.props_ms = (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
 	draw_marks(dl);
 	draw_problems(dl);
-	if (hx >= 0 || g.stroke)
+	if (props) {
+		if (hx >= 0 && hovered && prop_hover < 0 && !pd.drag && !space)
+			draw_prop_ghost(dl, mouse);
+	} else if (hx >= 0 || g.stroke)
 		draw_preview(dl, hx, hz);
 	else if (UI.look_x >= 0) {
 		/* the cell under the mouse in the 3D view */

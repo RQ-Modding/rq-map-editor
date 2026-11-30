@@ -124,7 +124,7 @@ int layout_cell_tile(const struct layout *l, int skin, int x, int z);
 char layout_tile_char(struct layout *l, int skin, int k, bool fresh);
 /* The skin moved to another: each tile kept where the new skin has one of its name, else the
  * skin's floor. */
-void layout_set_skin(struct layout *l, const char *skin);
+int layout_set_skin(struct layout *l, const char *skin);   /* the props it took away */
 /* The marker on a cell: 0 none, 'S' start, 'N'/'s'/'E'/'W' an exit (lower s for south), 'p' a spot,
  * 'w' a wide spot; *index the spot's or wide spot's. */
 int layout_mark_at(const struct layout *l, int x, int z, int *index);
@@ -223,7 +223,7 @@ bool room_name_ok(const char *name);   /* letters, digits, - and _ */
 
 /* ---- the window (ui.c, grid.c) ---- */
 
-enum tool { TOOL_PAINT, TOOL_HEIGHT, TOOL_START, TOOL_EXIT, TOOL_SPOT, TOOL_WIDE, TOOL_COUNT };
+enum tool { TOOL_PAINT, TOOL_HEIGHT, TOOL_START, TOOL_EXIT, TOOL_SPOT, TOOL_WIDE, TOOL_PROP, TOOL_COUNT };
 enum shape { SHAPE_CELL, SHAPE_LINE, SHAPE_BOX, SHAPE_FILL, SHAPE_COUNT };
 /* What the middle of the window shows: the grid, the grid and the 3D view side by side, the 3D view. */
 enum view_mode { VIEW_GRID, VIEW_BOTH, VIEW_3D, VIEW_COUNT };
@@ -255,6 +255,9 @@ struct ui {
 	char level;                 /* the height tool's level or arrow */
 	char facing;                /* the start's facing */
 	int exit_side;
+	int prop_brush;             /* the skin's prop the Props tool places (props.c's skin_prop), or -1 */
+	int prop_sel;               /* the layout's prop chosen, or -1 */
+	char prop_face;             /* the face a --do paint= puts a wall's prop on */
 	/* the grid's view */
 	float zoom;                 /* pixels a cell at scale 1 */
 	float pan_x, pan_y;         /* the grid's middle's offset from the view's middle */
@@ -288,6 +291,7 @@ void ui_init(const char *game_dir, const char *mod_dir, const char *mod, const c
 void ui_frame(void);
 bool ui_wants_quit(void);
 bool ui_animating(void);
+bool ui_poll_disk(void);
 void ui_title(char *out, size_t n);
 void ui_status(const char *fmt, ...);
 bool ui_do(const char *action);
@@ -312,6 +316,68 @@ void grid_center(int x, int z);
 /* A tool applied to cells as a stroke does (for --do and the self-test): a shape from (x0, z0) to
  * (x1, z1). True when something changed. */
 bool grid_apply(int tool, int shape, int x0, int z0, int x1, int z1, bool erase);
+/* The Props tool as the mouse uses it, at a point of the grid in metres (east of its west edge,
+ * north of its south edge), each one step of undo: the brush's prop placed (its index, or -1), a
+ * prop moved as a drag moves it, the prop under a point (-1 for none). */
+int grid_prop_place(double e, double n);
+bool grid_prop_move(int i, double e, double n);
+int grid_prop_at(double e, double n);
+double grid_props_ms(void);    /* the props drawn on the grid at the last frame */
+
+/* ---- the props (props.c) ---- */
+
+/* A skin's prop as RQ MOD's builder gives it (rq_layout_skin_prop). */
+struct prop_kind {
+	const char *name;    /* NULL: none */
+	bool mesh;           /* one of the game's meshes; else a square of the wall's picture */
+	bool free;           /* standing in its cell (no face); else against a wall */
+	bool top;            /* standing on the top, in a solid cell */
+	bool light;          /* lights the floor round it */
+	bool scattered;      /* the skin scatters it */
+	float width;         /* m: along the wall, or a standing one's across */
+	int faces;           /* a wall's tile: the faces it takes (1 or 2) */
+};
+int skin_props(int skin);
+bool skin_prop(int skin, int k, struct prop_kind *out);
+int skin_prop_find(int skin, const char *name);   /* -1 when the skin has none so named */
+bool skin_scatters(int skin);
+
+/* A layout's prop as the editor reads it (its numbers as the file gives them). */
+struct prop {
+	int index;           /* in the layout's props */
+	bool ok;             /* an object with a kind and a cell, each key of the right kind */
+	bool other;          /* a key the editor does not know (kept; RQ MOD refuses it) */
+	char kind[48];
+	bool has_at;
+	int x, z;
+	char face;           /* 'N', 'E', 'S' or 'W'; 0 for a standing prop */
+	bool has_shift, has_offset, has_turn;
+	double shift;        /* m along the wall */
+	double east, north;  /* m from the cell's middle */
+	int nsize;           /* 0 none, 1 a number, 2 across and up */
+	double across, up;
+	double turn;         /* degrees */
+};
+bool props_editable(const struct layout *l);     /* no props, or a list of them */
+int props_count(const struct layout *l);
+bool prop_get(const struct layout *l, int i, struct prop *out);
+bool prop_read(const cJSON *o, int i, struct prop *out);   /* one of the props' objects, the i-th */
+/* The layout's props in turn: for (const cJSON *o = PROPS_FIRST(l); o; o = o->next) */
+#define PROPS_FIRST(l) ((l)->props && cJSON_IsArray((l)->props) ? (l)->props->child : NULL)
+bool prop_put(struct layout *l, const struct prop *p);   /* p's object written back, in one order */
+int prop_add(struct layout *l, const char *kind, int x, int z, char face);   /* its index, or -1 */
+void prop_remove(struct layout *l, int i);
+/* Where a prop stands on the grid, in metres east and north of its south-west corner: a standing
+ * prop's point (e0, n0 = e1, n1), a wall's prop's line along its face. k may be NULL. */
+void prop_place(const struct prop *p, const struct prop_kind *k, double *e0, double *n0, double *e1, double *n1);
+double prop_radius(const struct prop *p, const struct prop_kind *k);   /* a standing prop's, m */
+/* The prop at a point of the grid (metres), within reach metres, or -1. */
+int prop_hit(const struct layout *l, int skin, double e, double n, double reach);
+/* The props on a cell named ("torch (N), rock"); how many. */
+int props_on_cell(const struct layout *l, int x, int z, char *out, size_t n);
+/* The props a skin lacks taken away (a kind it has not, or against a wall where it stands); how many. */
+int props_keep_skin(struct layout *l, int skin);
+double round_to(double v, double step);
 
 /* ---- the 3D view (view3d.c) ---- */
 
