@@ -180,8 +180,8 @@ rq-map-editor --selftest FILE
   layout and reads that back: a file passes when a second write gives the same text and, when RQ
   MOD takes it, the same room is built from both. The files named, else every layout under `--dir`
   (a `.json` with `skin` and `cells`), else every mod's layouts (`--mod`: one mod's); a layout on a
-  skin file is read from its mod, the folder above it with a `mod.json`. It prints each
-  file's problems and, with `--out`, writes them as JSON. Exit 0 when RQ MOD takes each, 3 when it
+  skin file is read from its mod, the folder above it (or the current one) with a `mod.json`. It
+  prints each file's problems and, with `--out`, writes them as JSON. Exit 0 when RQ MOD takes each, 3 when it
   refuses one (with `--strict` also one with a note), 1 when one could not be checked or does not
   read back the same, 2 for a command line that makes no sense.
 - `--format` writes the files in the editor's layout.

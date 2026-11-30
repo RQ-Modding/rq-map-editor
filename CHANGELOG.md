@@ -18,8 +18,8 @@ A skin of the mod's own.
   and its Rough walls, its stock rooms under the grid). The four starts make a room in one (`--do
   new=NAME:skins/crypt.json:hall`), and each change is built and checked with the skin file as
   RQ MOD builds it, the 3D view drawing the room in its picture.
-- `--check` finds each layout's mod by the `mod.json` in a folder above it, for a layout on a skin
-  file, and `--do printskins` prints the Skin list with each skin's floor tiles and props, a refused
+- `--check` finds each layout's mod by the `mod.json` in a folder above it (or the current one), for
+  a layout on a skin file, and `--do printskins` prints the Skin list with each skin's floor tiles and props, a refused
   one with RQ MOD's words.
 - Costs: nothing while the window is still; the mod's skin files read when the mod opens and when
   one changes on disk (the check's four in 0.12 to 0.90 ms each over two runs, the crypt's picture
