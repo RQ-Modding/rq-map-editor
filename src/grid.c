@@ -920,6 +920,8 @@ static void draw_cells(ImDrawList *dl, int skin)
 				continue;
 			}
 			int t = layout_cell_tile(l, skin, x, z);
+			if (t < 0 && l->cell[i] == '.' && skin_floors(skin) == 0)
+				t = 0;   /* a skin RQ MOD refuses or has not: its floor plain, not marked unknown */
 			ImU32 c = tile_colour(skin, t);
 			char lv = l->level[i];
 			if (lv >= '1' && lv <= '9') {

@@ -18,6 +18,9 @@ A skin of the mod's own.
   and its Rough walls, its stock rooms under the grid). The four starts make a room in one (`--do
   new=NAME:skins/crypt.json:hall`), and each change is built and checked with the skin file as
   RQ MOD builds it, the 3D view drawing the room in its picture.
+- A skin RQ MOD refuses (or does not have) leaves the layout's floor its plain colour on the grid,
+  its tiles' characters marked as before, and its words wrap under the Skin list and in the 3D
+  view, where a long refusal ran past the panel's edge.
 - `--check` finds each layout's mod by the `mod.json` in a folder above it (or the current one), for
   a layout on a skin file, and `--do printskins` prints the Skin list with each skin's floor tiles and props, a refused
   one with RQ MOD's words.

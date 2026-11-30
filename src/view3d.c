@@ -437,7 +437,9 @@ void view3d_panel(void)
 		}
 	} else {
 		const char *t = V.err[0] ? V.err : "The room shows here once it is built.";
-		ImDrawList_AddText_Vec2(dl, v2(a.x + S(10), a.y + S(10)), col(C_DIM), t, NULL);
+		/* wrapped to the view: a refusal's words are long */
+		ImDrawList_AddText_FontPtr(dl, igGetFont(), igGetFontSize(), v2(a.x + S(10), a.y + S(10)), col(C_DIM), t, NULL,
+		                           w - S(20), NULL);
 	}
 	ImDrawList_PopClipRect(dl);
 	ImDrawList_AddRect(dl, v2(a.x - 1, a.y - 1), v2(b.x + 1, b.y + 1), col(C_BORDER), 0, 1, 0);

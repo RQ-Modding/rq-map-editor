@@ -1013,12 +1013,14 @@ static void tools_panel(void)
 		}
 		igEndCombo();
 	}
+	igPushTextWrapPos(0);
 	if (skin < 0)
 		igTextColored(colv(C_BAD), "RQ MOD has no skin \"%s\", and the mod has no skin file so named.", UI.doc.skin);
 	else if (skin_refused(skin))
 		igTextColored(colv(C_BAD), "RQ MOD refuses this skin file: %s", skin_refused(skin));
 	else if (skin_own(skin))
 		igTextColored(colv(C_DIM), "The mod's own, on the %s skin's rules.", skin_title(skin_base(skin)));
+	igPopTextWrapPos();
 	shadow_choice(skin);
 	igSpacing();
 	heading("Tool");
