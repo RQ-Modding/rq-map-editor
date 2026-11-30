@@ -9,9 +9,10 @@
 # It reads the game through Rance Browser's readers (the rance_core library) and builds and checks a
 # layout with Rance Browser's 3D library (rance_3d, its option 3d), which carries RQ MOD's builder of
 # a room from a layout (rq_layout.c) and its reader of a room's file (rq_glb.c), unchanged, on cglm;
-# Dear ImGui (cimgui) on SDL2 and OpenGL 3.
+# Dear ImGui (cimgui) on SDL2 and OpenGL 3. Play speaks to the running game through RQ MOD's pipe
+# (rqmod-ctl playroom).
 project('rq-map-editor', 'c', 'cpp',
-        version : '0.4.0',
+        version : '0.5.0',
         meson_version : '>= 0.59',
         default_options : ['c_std=c11', 'cpp_std=c++17', 'warning_level=1'])
 add_project_arguments('-D_DEFAULT_SOURCE', language : 'c')
@@ -26,7 +27,8 @@ editor_version = meson.project_version()
 build_note = get_option('build_note')
 
 editor_src = ['src/main.c', 'src/look.c', 'src/win.c', 'src/mods.c', 'src/layout.c', 'src/starters.c',
-              'src/check.c', 'src/grid.c', 'src/ui.c', 'src/view3d.c', 'src/stock.c', 'src/props.c', 'src/walls.c']
+              'src/check.c', 'src/grid.c', 'src/ui.c', 'src/view3d.c', 'src/stock.c', 'src/props.c', 'src/walls.c',
+              'src/pipe.c', 'src/game.c']
 # The exe's icon (res/rq-map-editor.ico, from res/rq-map-editor.png).
 if host_machine.system() == 'windows'
     editor_src += import('windows').compile_resources('res/rq-map-editor.rc',

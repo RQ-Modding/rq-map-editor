@@ -1190,6 +1190,149 @@ static void problems_panel(void)
 	igEndChild();
 }
 
+/* ---- Play in the game (game.c) ---- */
+
+/* Why Play cannot go now, or "". */
+static const char *game_blocked(char *why, size_t n)
+{
+	why[0] = 0;
+	if (UI.mod < 0 || !UI.text) {
+		snprintf(why, n, "Open a room first");
+		return why;
+	}
+	if (!UI.rel[0] || !UI.path[0]) {
+		snprintf(why, n, "Save the room in the mod's folder first");
+		return why;
+	}
+	if (UI.check.done && UI.check.nerrors) {
+		snprintf(why, n, "RQ MOD does not take this room: %d problem%s to fix first (below)", UI.check.nerrors,
+		         UI.check.nerrors == 1 ? "" : "s");
+		return why;
+	}
+	int st = game_state();
+	const char *pm;
+	int ps = game_play_state(&pm, NULL, NULL);
+	if (st != GAME_READY) {
+		char pill[300], tip[900];
+		int c;
+		game_pill(pill, sizeof pill, &c, tip, sizeof tip);
+		snprintf(why, n, "%s%s%s", pill, tip[0] ? ". " : "", tip);
+	} else if (game_paused()) {
+		snprintf(why, n, "The game is paused (rqmod-ctl pause): Play waits for rqmod-ctl resume");
+	} else if (ps == PLAY_STARTING) {
+		snprintf(why, n, "The play starts in the game: wait for its map");
+	} else if (ps == PLAY_STOPPING) {
+		snprintf(why, n, "The play stops: wait for the hub");
+	} else if (ps == PLAY_PLAYING && pm && strcmp(pm, MODS[UI.mod].id)) {
+		snprintf(why, n, "A play of %s runs in the game: Stop it first", pm);
+	}
+	return why;
+}
+
+/* Play: the room saved first (what plays is what is on disk), then sent; the party on the start, or
+ * on cell x,z (x < 0: none) facing the start's way. */
+static bool game_go(int x, int z, char f)
+{
+	char why[1200];
+	if (game_blocked(why, sizeof why)[0]) {
+		ui_status("Play: %s", why);
+		return false;
+	}
+	if (doc_dirty() && !doc_save())
+		return false;
+	if (!game_play(x, z, f ? f : UI.doc.facing, why, sizeof why)) {
+		ui_status("Play: %s", why);
+		return false;
+	}
+	return true;
+}
+
+/* F6: from the cell under the mouse, on the grid or in the 3D view. */
+static void game_go_here(void)
+{
+	if (UI.hover_x < 0) {
+		ui_status("Play from a cell: put the mouse on a floor cell, on the grid or in the 3D view, then F6");
+		return;
+	}
+	game_go(UI.hover_x, UI.hover_z, 0);
+}
+
+static bool game_can_stop(void)
+{
+	return game_state() == GAME_READY && game_play_state(NULL, NULL, NULL) == PLAY_PLAYING;
+}
+
+/* The game's state: a dot and a few words, w wide at most. */
+static void game_pill_draw(float w)
+{
+	char text[300], tip[900];
+	int c = C_FAINT;
+	game_pill(text, sizeof text, &c, tip, sizeof tip);
+	if (w < S(60))
+		return;
+	float h = igGetFrameHeight();
+	char cut[300];
+	snprintf(cut, sizeof cut, "%s", text);
+	V2 ts = igCalcTextSize(cut, NULL, false, -1);
+	while (ts.x + S(30) > w && strlen(cut) > 4) {
+		/* a character less at a time (whole UTF-8 characters), an ellipsis at the end */
+		char *e = strstr(cut, "\xE2\x80\xA6");
+		if (e && e[3] == 0)
+			*e = 0;
+		size_t k = strlen(cut);
+		do
+			k--;
+		while (k > 0 && ((unsigned char)cut[k] & 0xC0) == 0x80);
+		snprintf(cut + k, sizeof cut - k, "\xE2\x80\xA6");
+		ts = igCalcTextSize(cut, NULL, false, -1);
+	}
+	float pw = ts.x + S(30);
+	V2 p = igGetCursorScreenPos();
+	igInvisibleButton("##gamepill", v2(pw, h), 0);
+	bool cutoff = strcmp(cut, text) != 0;
+	if ((tip[0] || cutoff) && igIsItemHovered(ImGuiHoveredFlags_DelayShort))
+		igSetTooltip("%s%s%s", cutoff ? text : "", cutoff && tip[0] ? "\n" : "", tip);
+	ImDrawList *dl = igGetWindowDrawList();
+	ImDrawList_AddRectFilled(dl, p, v2(p.x + pw, p.y + h), col_a(c, c == C_FAINT ? 0.06f : 0.13f), h / 2, 0);
+	ImDrawList_AddRect(dl, p, v2(p.x + pw, p.y + h), col_a(c, c == C_FAINT ? 0.35f : 0.55f), h / 2, S(1), 0);
+	ImDrawList_AddCircleFilled(dl, v2(p.x + S(13), p.y + h / 2), S(3.5f), col(c), 12);
+	ImDrawList_AddText_Vec2(dl, v2(p.x + S(22), p.y + (h - ts.y) / 2), col(c == C_FAINT || c == C_OK ? C_DIM : c),
+	                        cut, NULL);
+}
+
+/* Play and Stop for the game running, and its pill, up to x = right in the window. */
+static void game_buttons(float right)
+{
+	igSameLine(0, S(20));
+	char why[1200];
+	bool blocked = game_blocked(why, sizeof why)[0] != 0;
+	const char *pm;
+	bool again = game_play_state(&pm, NULL, NULL) == PLAY_PLAYING && pm && UI.mod >= 0 && !strcmp(pm, MODS[UI.mod].id);
+	igBeginDisabled(blocked);
+	if (igButton(again ? "\xE2\x96\xB6  Play again##gameplay" : "\xE2\x96\xB6  Play##gameplay", v2(0, 0)))
+		game_go(-1, -1, 0);
+	igEndDisabled();
+	if (igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+		igSetTooltip("%s", blocked ? why : again
+		             ? "Saves the room, builds it again in the game and walks the party into it anew, on its start (F5).\n"
+		               "F6 with the mouse on a floor cell: the party there."
+		             : "Saves the room and plays it in the game, which must show the hub with a save loaded: a quest of "
+		               "RQ MOD's own on the room, each exit leading back into it, no random fights, the party on its "
+		               "start (F5). The quest leaves nothing in the save and writes no save.\n"
+		               "F6 with the mouse on a floor cell: the party there.");
+	igSameLine(0, S(6));
+	bool can_stop = game_can_stop();
+	igBeginDisabled(!can_stop);
+	if (igButton("\xE2\x96\xA0  Stop##gamestop", v2(0, 0)))
+		game_stop();
+	igEndDisabled();
+	if (igIsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort))
+		igSetTooltip("%s", can_stop ? "Ends the play as with the escape device: its result screen, then the hub (Shift+F5)"
+		                            : "No play runs in the game");
+	igSameLine(0, S(12));
+	game_pill_draw(right - igGetCursorPosX());
+}
+
 static void top_bar(void)
 {
 	igPushFont(F_BOLD, UI_SIZE);
@@ -1238,8 +1381,9 @@ static void top_bar(void)
 			igPopStyleColor(1);
 	}
 	igSetItemTooltip("F2: the grid, the grid and the room in 3D, the room in 3D");
-	/* the look, at the right */
+	/* the look, at the right; Play, Stop and the game's pill before it */
 	float w = S(130);
+	game_buttons(igGetWindowWidth() - w - S(24));
 	igSameLine(igGetWindowWidth() - w - S(12), -1);
 	igSetNextItemWidth(w);
 	if (igBeginCombo("##look", look_names[LOOK], 0)) {
@@ -1438,6 +1582,16 @@ static void keys(void)
 		else if (igIsKeyPressed_Bool(ImGuiKey_Escape, false))
 			UI.wall_x = UI.wall_z = -1;
 	}
+	if (igIsKeyPressed_Bool(ImGuiKey_F5, false)) {
+		if (io->KeyShift) {
+			if (game_can_stop())
+				game_stop();
+		} else {
+			game_go(-1, -1, 0);
+		}
+	}
+	if (igIsKeyPressed_Bool(ImGuiKey_F6, false) && !io->KeyShift)
+		game_go_here();
 	if (igIsKeyPressed_Bool(ImGuiKey_B, false))
 		UI.shape = SHAPE_CELL;
 	if (igIsKeyPressed_Bool(ImGuiKey_L, false))
@@ -1482,6 +1636,8 @@ void ui_init(const char *game_dir, const char *mod_dir, const char *mod, const c
 	UI.problem = -1;
 	UI.new_skin = 0;
 	UI.new_starter = START_HALL;
+	if (UI.shot)
+		game_enable(false);
 	mods_scan(game_dir, mod_dir);
 	int m = mod ? mod_find(mod) : mod_dir ? mod_find(mod_dir) : -1;
 	if (m < 0 && !mod && !mod_dir && !UI.shot)
@@ -1505,6 +1661,7 @@ void ui_frame(void)
 {
 	ImGuiIO *io = igGetIO_Nil();
 	ui_poll_disk();
+	game_frame(UI.mod >= 0 ? MODS[UI.mod].id : NULL, UI.mod >= 0 ? MODS[UI.mod].dir : NULL, UI.rel);
 	keys();
 	igSetNextWindowPos(v2(0, 0), 0, v2(0, 0));
 	igSetNextWindowSize(io->DisplaySize, 0);
@@ -1569,6 +1726,120 @@ static bool two_cells(const char *s, int *x0, int *z0, int *x1, int *z1)
 	return n == 2 || n == 4;
 }
 
+static const char *const game_state_names[] = { "looking", "off", "silent", "old", "notloaded", "otherdir", "ready" };
+static const char *const play_state_names[] = { "idle", "starting", "playing", "stopping" };
+
+/* --do gamewait=STATE: whether the game is there yet. */
+static bool game_is(const char *what)
+{
+	int st = game_state();
+	int ps = game_play_state(NULL, NULL, NULL);
+	if (!strncmp(what, "version=", 8))
+		return !strcmp(game_version(), what + 8);
+	if (!strcmp(what, "refused"))
+		return game_refused()[0] != 0;
+	for (int i = 0; i < (int)(sizeof play_state_names / sizeof play_state_names[0]); i++)
+		if (!strcmp(what, play_state_names[i]))
+			return st == GAME_READY && !game_paused() && game_play_known() && ps == i;
+	for (int i = 0; i < (int)(sizeof game_state_names / sizeof game_state_names[0]); i++)
+		if (!strcmp(what, game_state_names[i]))
+			return st == i;
+	return false;
+}
+
+/* The game's --do actions (game, pipe=, gameplay[=X,Z[,F]], gamestop, gamewait=, printgame): whether key
+ * is one; *ok whether it did something. */
+static bool game_do(const char *key, const char *val, bool *ok)
+{
+	*ok = true;
+	if (!strcmp(key, "game")) {   /* the game asked for: a shot does not ask it otherwise */
+		game_enable(true);
+	} else if (!strcmp(key, "pipe")) {   /* pipe=NAME: another pipe than rqmod's */
+		pipe_set_name(val);
+		game_enable(true);
+	} else if (!strcmp(key, "gameplay")) {   /* Play; =X,Z[,F]: from that cell (F6) */
+		/* While the editor looks for the game (10 s at most), the action waits. */
+		static Uint32 looking_until;
+		static bool looking;
+		game_enable(true);
+		if (game_state() == GAME_LOOKING) {
+			if (!looking) {
+				looking = true;
+				looking_until = SDL_GetTicks() + 10000;
+			}
+			if (SDL_GetTicks() < looking_until) {
+				UI.do_again = true;
+				return true;
+			}
+		}
+		looking = false;
+		int x = -1, z = -1;
+		char f = 0;
+		if (val[0]) {
+			char fc[2] = "";
+			int n = sscanf(val, "%d,%d,%1[NESW]", &x, &z, fc);
+			if (n < 2 || x < 0 || x >= GRID || z < 0 || z >= GRID)
+				return *ok = false, true;
+			f = fc[0];
+		}
+		char why[1200];
+		if (game_blocked(why, sizeof why)[0]) {
+			printf("gameplay: %s\n", why);
+			fflush(stdout);
+			return *ok = false, true;
+		}
+		*ok = game_go(x, z, f);
+	} else if (!strcmp(key, "gamestop")) {
+		if (!game_can_stop())
+			return *ok = false, true;
+		game_stop();
+	} else if (!strcmp(key, "gamewait")) {   /* gamewait=STATE[:SECS]: the next actions wait for it */
+		static char waiting_for[300];
+		static Uint32 until;
+		game_enable(true);
+		char what[300];
+		snprintf(what, sizeof what, "%s", val);
+		double secs = 15;
+		char *colon = strrchr(what, ':');
+		if (colon && colon[1] && strspn(colon + 1, "0123456789.") == strlen(colon + 1)) {
+			secs = atof(colon + 1);
+			*colon = 0;
+		}
+		if (strcmp(waiting_for, val)) {
+			snprintf(waiting_for, sizeof waiting_for, "%s", val);
+			until = SDL_GetTicks() + (Uint32)(secs * 1000);
+		}
+		if (game_is(what)) {
+			waiting_for[0] = 0;
+			return true;
+		}
+		if ((int)(SDL_GetTicks() - until) > 0) {
+			waiting_for[0] = 0;
+			printf("gamewait %s: not in %g s (the game: %s, its play: %s)\n", what, secs,
+			       game_state_names[game_state()], play_state_names[game_play_state(NULL, NULL, NULL)]);
+			fflush(stdout);
+			return *ok = false, true;
+		}
+		UI.do_again = true;
+	} else if (!strcmp(key, "printgame")) {   /* the game as the editor sees it, on stdout */
+		char pill[300], tip[900], why[1200];
+		int c;
+		game_pill(pill, sizeof pill, &c, tip, sizeof tip);
+		game_blocked(why, sizeof why);
+		const char *pm, *pf;
+		int q;
+		int ps = game_play_state(&pm, &pf, &q);
+		printf("game %s version=%s play=%s mod=%s file=%s quest=%d paused=%d\npill %s\nplaybutton %s\nrefused %s\n",
+		       game_state_names[game_state()], game_version()[0] ? game_version() : "-", play_state_names[ps],
+		       pm ? pm : "-", pf ? pf : "-", q, game_paused() ? 1 : 0, pill, why[0] ? why : "ok",
+		       game_refused()[0] ? game_refused() : "-");
+		fflush(stdout);
+	} else {
+		return false;
+	}
+	return true;
+}
+
 bool ui_do(const char *a)
 {
 	const char *eq = strchr(a, '=');
@@ -1578,6 +1849,8 @@ bool ui_do(const char *a)
 	int skin = skin_find(UI.doc.skin);
 	bool ok;
 	if (view3d_do(key, val, &ok))
+		return ok;
+	if (game_do(key, val, &ok))
 		return ok;
 	if (!strcmp(key, "shadow")) {
 		if (!strcmp(val, "none"))

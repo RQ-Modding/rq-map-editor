@@ -43,6 +43,9 @@ What it does:
   to the last, one prop a line), so a file written by hand or by another program opens and is saved
   as the same room;
 - it gives the mod's Lua line for the room, to copy;
+- it plays the room in the running game (RQ MOD 2.75.0 or newer): a quest of RQ MOD's own on the
+  room, the party on its start or on a cell, built again and walked into anew at each Play, and
+  nothing of it left in the save;
 - it has undo and redo, and it notices when the file changes on disk;
 - it has two looks, Copandon (dark, the default) and Parchment (light).
 
@@ -126,6 +129,27 @@ room's size as built. **In the mod's Lua** is the line that gives the room to th
 
 Ctrl+S saves, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+N makes a new room.
 
+### Playing it in the game
+
+Start the game with RQ MOD (2.75.0 or newer), with the mod in its `mods` folder, and load a save.
+The pill beside **Play** finds the game on its own through RQ MOD's pipe and says what it does.
+
+- **Play** (F5) saves the room and, from the hub, plays it in the game: RQ MOD builds the room as
+  the mod's `rq.dungeon.room` would and plays it on a quest of its own, which is never on the quest
+  list. Each exit leads back into the room, beside that exit, and no random fight comes. **F6**
+  plays it with the party on the floor cell under the mouse, on the grid or in the 3D view.
+- On that quest's map, **Play again** (F5 or F6) builds the room again from the file as saved and
+  walks the party into it anew: change the room, then try it where you stand.
+- **Stop** (Shift+F5) ends the play as with the escape device, back to the hub; Give Up on the map
+  does the same.
+
+The play leaves nothing in the save: the game writes no save while it plays (its autosaves at the
+quest's start and end, and the suspend save, are skipped), and at its end the quest's number is
+freed. The money, the items, the EXP and the quests are as they were. Play is `rqmod-ctl playroom
+MOD FILE [X,Z[,F]]` (`stop`, `status`), which any program can send. Play is held back while RQ MOD
+refuses the room, while the game runs the mod from another folder or does not load it, and while
+the game is paused (`rqmod-ctl pause`).
+
 ### On the command line
 
 ```
@@ -169,8 +193,14 @@ rq-map-editor --selftest FILE
   stands, and what drawing them cost), `printkinds` (the skin's props) and `printwalls[=given]`
   (each corner of the walls' outline, or those placed by hand and the one chosen, and what they
   cost) on stdout. `save` and
-  `new=NAME:SKIN:START` write the mod's files; nothing else is saved. `frame` draws a frame before
-  the actions after it (the 3D view loads its room as a frame draws it).
+  `new=NAME:SKIN:START` write the mod's files; nothing else is saved (but Play, which saves first).
+  `frame` draws a frame before the actions after it (the 3D view loads its room as a frame draws
+  it). The game running, asked only from the first of these: `game`, `pipe=NAME` (another pipe
+  than RQ MOD's `rqmod`), `gameplay[=X,Z[,F]]` (Play, or F6 from cell X,Z facing F), `gamestop`,
+  `gamewait=STATE[:SECS]` (the actions after it wait, 15 s at most, for `looking`, `off`,
+  `silent`, `old`, `notloaded`, `otherdir`, `ready`, `idle`, `starting`, `playing`, `stopping`,
+  `refused` or `version=X`) and `printgame` (the game, its play, the pill and why Play is held
+  back, on stdout).
 - `--selftest` tries painting, undo, props, the rough walls, saving and changes on disk on FILE, builds each start in
   each skin, and reads the game's 10 stock rooms of each skin's tileset. FILE must be a copy: it is
   written.

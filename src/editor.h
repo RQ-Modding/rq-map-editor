@@ -459,6 +459,50 @@ int stock_find(const char *name); /* -1 when none */
  * files once and kept; the floor cells' count, or -1 when the room has no walk mesh. */
 int stock_cells(int skin, int i, const unsigned char **cells);
 
+/* ---- the game's pipe (pipe.c, RQ Scene Editor's): RQ MOD's \\.\pipe\rqmod, on a thread of its own ---- */
+
+enum { PIPE_ANSWER, PIPE_NO_GAME, PIPE_NO_ANSWER };
+
+struct pipe_answer {
+	int id, tag;
+	int how;       /* PIPE_*: an answer, no game has the pipe, or it stayed busy or broke */
+	char *text;    /* the answer without its last line end (malloc'd), or NULL */
+	unsigned long pid;   /* the game's process, 0 when unknown */
+};
+
+/* A command queued (a line of RQ MOD's words): its id, or 0 when it is too long or the queue is
+ * full. Its answer comes back from pipe_take, in order. */
+int pipe_send(int tag, const char *line);
+bool pipe_take(struct pipe_answer *out);
+int pipe_waiting(void);
+size_t pipe_line_max(void);                 /* the longest line the game reads */
+void pipe_set_name(const char *name);       /* another pipe than rqmod (--do pipe=NAME) */
+
+/* ---- the game running (game.c): Play and Stop, through rqmod-ctl playroom ---- */
+
+enum { GAME_LOOKING, GAME_OFF, GAME_SILENT, GAME_OLD, GAME_NO_MOD, GAME_OTHER_DIR, GAME_READY };
+enum { PLAY_IDLE, PLAY_STARTING, PLAY_PLAYING, PLAY_STOPPING };
+
+/* Once a frame: the open mod (its id and folder) and file; asks the game a little at a time. */
+void game_frame(const char *mod, const char *mod_dir, const char *rel);
+/* While the window is still: the game's answers taken and the next question asked as at a frame;
+ * whether the window should draw (what it shows of the game changed). */
+bool game_poll(void);
+void game_enable(bool on);                  /* --shot: off until an action asks for the game */
+int game_state(void);                       /* GAME_* */
+const char *game_version(void);             /* RQ MOD's, "" until known */
+bool game_paused(void);                     /* rqmod-ctl pause */
+/* What plays in the game (PLAY_*), and its mod, file and quest (NULL and 0 when idle). */
+int game_play_state(const char **mod, const char **file, int *quest);
+/* Play the open file (saved): the party on its start, or on cell x,z (x < 0: none) facing f ('N', 'E',
+ * 'S', 'W', or 0 for the start's way). False and why when it cannot be sent. */
+bool game_play(int x, int z, char f, char *why, size_t n);
+void game_stop(void);
+bool game_play_known(void);                 /* whether the game said what plays */
+const char *game_refused(void);             /* the game's last refusal of a Play or a Stop, or "" */
+/* The pill in the top bar: its text, its colour (enum col) and its tip. */
+void game_pill(char *out, size_t n, int *colour, char *tip, size_t tn);
+
 /* ---- Windows (win.c) ---- */
 
 bool win_exe_dir(char *out, size_t n);

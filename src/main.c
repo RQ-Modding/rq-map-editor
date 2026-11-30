@@ -62,7 +62,10 @@ static void usage(void)
 	       "      redo, open=REL, problem=N (its row clicked), zoom=PIXELS, center=X,Z, hover=X,Z,\n"
 	       "      modal=unsaved|new|changed|about, newname=NAME, print, printproblems, printlua (on\n"
 	       "      stdout); save and new=NAME:SKIN:STARTER write the mod's files; frame: the actions after\n"
-	       "      it wait for a frame drawn\n"
+	       "      it wait for a frame drawn. The game running (RQ MOD's pipe, asked only from the first\n"
+	       "      of these): game, pipe=NAME, gameplay[=X,Z[,F]] (Play; from a cell as F6), gamestop,\n"
+	       "      gamewait=STATE[:SECS] (looking, off, silent, old, notloaded, otherdir, ready, idle,\n"
+	       "      starting, playing, stopping, refused, version=X; 15 s), printgame\n"
 	       "  " APP_EXE " --selftest FILE\n"
 	       "      the editing calls tried on FILE (a copy: it is written), and each starting layout built\n"
 	       "      in each skin\n"
@@ -399,8 +402,9 @@ int main(int argc, char **argv)
 	char title[1600] = "", want_title[1600];
 	int code = 0;
 	/* A still window draws nothing: after the last event a few frames let Dear ImGui settle, then
-	 * the loop waits for the next event, waking each half second to look at the file on disk, and
-	 * draws again only for an event or a file changed. */
+	 * the loop waits for the next event, waking each half second to look at the file on disk and to
+	 * take the game's answers, and draws again only for an event, a file changed or the game's state
+	 * changed. */
 	int awake = 8;
 	for (bool run = true; run; UI.frame++) {
 		SDL_Event ev;
@@ -408,7 +412,7 @@ int main(int argc, char **argv)
 		int have;
 		for (;;) {
 			have = wait ? SDL_WaitEventTimeout(&ev, 500) : SDL_PollEvent(&ev);
-			if (have || !wait || ui_poll_disk())
+			if (have || !wait || ui_poll_disk() || game_poll())
 				break;
 		}
 		if (have || wait)

@@ -2,6 +2,34 @@
 
 Each version, newest first.
 
+## 0.5.0 (not released)
+
+Play in the game.
+
+- **Play** (F5) saves the room and plays it in the running game, through RQ MOD's
+  `rqmod-ctl playroom`: from the hub (with a save loaded), RQ MOD builds the room as the mod's
+  `rq.dungeon.room` builds it and plays it on a quest of its own, which is never on the quest list,
+  holds random fights off, leads each exit back into the room beside it and leaves nothing in the
+  save: no save is written while it plays, and at its end its quest's number is freed. The party
+  stands on the start, or with **F6** on the floor cell under the mouse, on the grid or in the 3D
+  view, facing the start's way.
+- On the play's map **Play again** (F5, or F6 from a cell) builds the room again from the file as
+  saved and walks the party into it anew, so a change is tried where the party stands; a room RQ
+  MOD refuses is refused with its reason, and the play goes on.
+- **Stop** (Shift+F5) ends the play as with the escape device: its result screen, then the hub.
+  Give Up on the map ends it too.
+- A pill beside the buttons says what the game is doing: not running, the mod not loaded or loaded
+  from another folder (Play then held back, with the reason), running with RQ MOD's version,
+  starting the play, playing (the mod and file, when another), stopping. Play is held back while RQ
+  MOD refuses the room, with the count of its problems. The game's refusal, in RQ MOD's words, is
+  the line under the buttons.
+- The editor asks the game a little at a time, on a thread of its own, never in the window's way:
+  which mods it loaded every 10 s (every 2 s while no game answers), RQ MOD's version once, and
+  what plays every 4 s (every half second while a play starts, plays or stops); a still window
+  wakes to draw only when what it shows of the game changes.
+- `--do game`, `pipe=NAME`, `gameplay[=X,Z[,F]]`, `gamestop`, `gamewait=STATE[:SECS]` and
+  `printgame` for the unattended runs; a `--shot` asks the game nothing until one of them.
+
 ## 0.4.0 (not released)
 
 A natural skin's walls by hand.
