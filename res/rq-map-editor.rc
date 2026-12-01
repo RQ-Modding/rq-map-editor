@@ -1,4 +1,3 @@
 /* Windows resources: the exe's icon, shown in Explorer, on the window and in the taskbar (SDL
- * takes the exe's first icon for its windows). Made from rq-map-editor.png by tools/make-icon.py,
- * a placeholder until the program's own icon is drawn. */
+ * takes the exe's first icon for its windows). Made from rq-map-editor.png. */
 1 ICON "rq-map-editor.ico"

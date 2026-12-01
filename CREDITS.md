@@ -16,8 +16,6 @@ RQ Map Editor is GPL-2.0-or-later (`COPYING`). It is built from these, each unde
 | libpng | its authors | libpng license | linked in, for RQ MOD's PNG reader in `rance_core` as well as through libsys4 |
 | libjpeg-turbo, libwebp, zlib, libdeflate | their authors | BSD-style, zlib, MIT | linked in, through libsys4 |
 
-The program's icon is a placeholder drawn by `tools/make-icon.py`.
-
 How the editor reads and checks a layout (the size limit, a byte-order mark, the keys, the cells,
 the markers, the room's walk mesh, and the messages) is RQ MOD's own code, so that a layout the game
 refuses is refused here with the same words.

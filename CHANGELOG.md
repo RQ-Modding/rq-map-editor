@@ -22,6 +22,9 @@ below were built and tried on the way; none of them was released.
   sound, so none of them is linked in (Rance Browser's readers carry them for its own player).
 - The window's title names the version with a layout open too (`hall.json - My Mod - RQ Map
   Editor 1.0.0`): it showed only with none, as its About window opens only from `--do modal=about`.
+- An icon of its own, on the exe in Explorer, on the window and in the taskbar, in the place of
+  the placeholder drawn by code (`res/rq-map-editor.png`, made into `res/rq-map-editor.ico`, 16
+  to 256 pixels).
 - The README says where to get it and links the docs' guide,
   [A dungeon from pieces](https://rq-modding.github.io/rq-modding-docs/guide/map-editor).
 
