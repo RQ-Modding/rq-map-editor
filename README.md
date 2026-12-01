@@ -57,8 +57,13 @@ their games: it reads the copy on your own computer.
 
 ## Getting it
 
-It is not released yet: build it from source (below). A layout needs RQ MOD 2.75.0 or newer in the
-game, and the editor checks it with the builder of that version.
+RQ MOD's package carries it since 2.75.0: `rq-map-editor.exe` is in the game's `xsystem4` folder,
+beside `xsystem4.exe`. Each release here also has a zip with the program alone, for a game folder
+that has RQ MOD already.
+
+A layout needs RQ MOD 2.75.0 or newer in the game, and the editor checks it with the builder of that
+version. The docs site has a guide:
+[A dungeon from pieces](https://rq-modding.github.io/rq-modding-docs/guide/map-editor).
 
 ## Using it
 

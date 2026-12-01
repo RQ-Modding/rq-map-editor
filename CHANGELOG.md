@@ -2,6 +2,27 @@
 
 Each version, newest first.
 
+## 1.0.0 (not released)
+
+The first release: in RQ MOD's package since 2.75.0 (`rq-map-editor.exe` in the game's `xsystem4`
+folder, beside `xsystem4.exe`), and as a zip of its own.
+
+RQ Map Editor draws RQ MOD's rooms of cells for Rance Quest Magnum, the layouts a mod gives to
+`rq.dungeon.room`, without typing JSON. It lists a mod's layouts and makes new ones from four
+starts; paints the floor, the skin's floor tiles, the heights and ramps on the game's grid; places
+the start, the exits, the spots and the skin's props; moves a natural skin's walls by hand; builds
+and checks each change with RQ MOD's own builder on the game's files, in RQ MOD's words; draws the
+room built in 3D beside the grid, and one of the game's own rooms under it; takes a mod's own skin
+files; exports the room for Blender; and plays it in the running game. Versions 0.1.0 to 0.7.0
+below were built and tried on the way; none of them was released.
+
+- A workflow builds the zip at each push and publishes it as a release from a tag `v<version>`: the
+  program, its README, CHANGELOG, credits and license, and the licenses of what it is built from.
+- `CREDITS.md` no longer names libsndfile and the sound libraries it brings: the editor plays no
+  sound, so none of them is linked in (Rance Browser's readers carry them for its own player).
+- The README says where to get it and links the docs' guide,
+  [A dungeon from pieces](https://rq-modding.github.io/rq-modding-docs/guide/map-editor).
+
 ## 0.7.0 (not released)
 
 A skin of the mod's own.

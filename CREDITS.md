@@ -13,7 +13,6 @@ RQ Map Editor is GPL-2.0-or-later (`COPYING`). It is built from these, each unde
 | [Dear ImGui 1.92.9](https://github.com/ocornut/imgui) | Omar Cornut and contributors | MIT | through `rance_core` |
 | [cimgui 1.92.9b](https://github.com/cimgui/cimgui) | Stephan Dilly and contributors | MIT | through `rance_core` |
 | [SDL2](https://www.libsdl.org/) | Sam Lantinga and contributors | zlib | linked in |
-| [libsndfile](https://libsndfile.github.io/libsndfile/), with libogg, libvorbis, FLAC, Opus, mpg123 and LAME | their authors | LGPL-2.1-or-later and others | linked in, through `rance_core` |
 | libpng | its authors | libpng license | linked in, for RQ MOD's PNG reader in `rance_core` as well as through libsys4 |
 | libjpeg-turbo, libwebp, zlib, libdeflate | their authors | BSD-style, zlib, MIT | linked in, through libsys4 |
 
