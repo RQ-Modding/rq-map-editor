@@ -412,7 +412,7 @@ bool ui_wants_quit(void)
 void ui_title(char *out, size_t n)
 {
 	if (UI.text)
-		snprintf(out, n, "%s%s - %s - " APP_NAME, doc_dirty() ? "* " : "", doc_name(),
+		snprintf(out, n, "%s%s - %s - " APP_NAME " " EDITOR_VERSION, doc_dirty() ? "* " : "", doc_name(),
 		         UI.mod >= 0 ? MODS[UI.mod].name : "?");
 	else
 		snprintf(out, n, APP_NAME " " EDITOR_VERSION);

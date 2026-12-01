@@ -20,6 +20,8 @@ below were built and tried on the way; none of them was released.
   program, its README, CHANGELOG, credits and license, and the licenses of what it is built from.
 - `CREDITS.md` no longer names libsndfile and the sound libraries it brings: the editor plays no
   sound, so none of them is linked in (Rance Browser's readers carry them for its own player).
+- The window's title names the version with a layout open too (`hall.json - My Mod - RQ Map
+  Editor 1.0.0`): it showed only with none, as its About window opens only from `--do modal=about`.
 - The README says where to get it and links the docs' guide,
   [A dungeon from pieces](https://rq-modding.github.io/rq-modding-docs/guide/map-editor).
 
