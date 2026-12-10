@@ -38,6 +38,7 @@ static struct {
 	int w, h;
 	bool size_given;
 	float scale;
+	int display;   /* --display: the monitor the window opens on (SDL's order, from 0) */
 } A = { .look = -1, .w = 1440, .h = 900 };
 
 static void usage(void)
@@ -71,7 +72,9 @@ static void usage(void)
 	       "  " APP_EXE " --selftest FILE\n"
 	       "      the editing calls tried on FILE (a copy: it is written), and each starting layout built\n"
 	       "      in each skin\n"
-	       "  --scale F: the size of the text and the layout, 1 to 4 (default: the display's; 1 for --shot)\n");
+	       "  --scale F: the size of the text and the layout, 1 to 4 (default: the display's; 1 for --shot)\n"
+	       "  --display N: the window on monitor N (from 0), for the window or --shot (its status line says\n"
+	       "      when another GPU than the one drawing shows that monitor)\n");
 }
 
 static void on_error(const char *msg)
@@ -173,6 +176,10 @@ static void parse_args(int argc, char **argv)
 		} else if (!strcmp(a, "--size") && i + 1 < argc) {
 			sscanf(argv[++i], "%dx%d", &A.w, &A.h);
 			A.size_given = true;
+		} else if (!strcmp(a, "--display") && i + 1 < argc) {
+			A.display = atoi(argv[++i]);
+			if (A.display < 0)
+				A.display = 0;
 		} else if (!strcmp(a, "--scale") && i + 1 < argc) {
 			A.scale = (float)atof(argv[++i]);
 			if (A.scale < 1 || A.scale > 4)
@@ -352,18 +359,21 @@ int main(int argc, char **argv)
 	if (A.shot_path) {
 		CORE.scale = A.scale > 0 ? A.scale : 1;
 	} else {
-		CORE.scale = A.scale > 0 ? A.scale : display_scale(0);
+		CORE.scale = A.scale > 0 ? A.scale : display_scale(A.display);
 		if (!A.size_given) {
 			ww = (int)(A.w * CORE.scale);
 			wh = (int)(A.h * CORE.scale);
 		}
 		SDL_Rect r;
-		if (SDL_GetDisplayUsableBounds(0, &r) == 0) {
+		if (SDL_GetDisplayUsableBounds(A.display, &r) == 0) {
 			if (ww > r.w - 40) ww = r.w - 40;
 			if (wh > r.h - 60) wh = r.h - 60;
 		}
 	}
-	g_window = SDL_CreateWindow(APP_NAME, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, ww, wh, flags);
+	if (A.display >= SDL_GetNumVideoDisplays())
+		A.display = 0;
+	g_window = SDL_CreateWindow(APP_NAME, SDL_WINDOWPOS_CENTERED_DISPLAY(A.display), SDL_WINDOWPOS_CENTERED_DISPLAY(A.display),
+	                            ww, wh, flags);
 	if (!g_window) {
 		on_error(SDL_GetError());
 		return 1;
@@ -376,6 +386,7 @@ int main(int argc, char **argv)
 	}
 	SDL_GL_MakeCurrent(g_window, gl);
 	SDL_GL_SetSwapInterval(A.shot_path ? 0 : 1);
+	frame_look(g_window);
 
 	igCreateContext(NULL);
 	ImGuiIO *io = igGetIO_Nil();
@@ -403,11 +414,13 @@ int main(int argc, char **argv)
 
 	char title[1600] = "", want_title[1600];
 	int code = 0;
-	/* A still window draws nothing: after the last event a few frames let Dear ImGui settle, then
-	 * the loop waits for the next event, waking each half second to look at the file on disk and to
-	 * take the game's answers, and draws again only for an event, a file changed or the game's state
-	 * changed. */
-	int awake = 8;
+	/* A still window draws nothing: after the last event 36 frames (0.6 s at 60 a second, Dear
+	 * ImGui's delays, a tooltip's 0.4 s) let it settle, then the loop waits for the next event, waking
+	 * each half second to look at the file on disk and to take the game's answers, and draws again
+	 * only for an event, a file changed or the game's state changed. Each frame is paced to 60 a
+	 * second at most after the swap (frame.c). */
+	const int awake_frames = 36;
+	int awake = awake_frames;
 	for (bool run = true; run; UI.frame++) {
 		SDL_Event ev;
 		bool wait = !fbo && awake <= 0 && !ui_animating();
@@ -418,7 +431,7 @@ int main(int argc, char **argv)
 				break;
 		}
 		if (have || wait)
-			awake = 8;
+			awake = awake_frames;
 		else if (awake > 0)
 			awake--;
 		for (; have; have = SDL_PollEvent(&ev)) {
@@ -427,6 +440,9 @@ int main(int argc, char **argv)
 			          || (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE);
 			if (close && ui_wants_quit())
 				run = false;
+			/* Moved to another monitor: its GPU and refresh rate, and its scale. */
+			if (ev.type == SDL_WINDOWEVENT && (ev.window.event == SDL_WINDOWEVENT_MOVED || ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED))
+				frame_look(g_window);
 			if (!A.shot_path && !A.scale && ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
 				float s = display_scale(ev.window.data1);
 				if (s != CORE.scale) {
@@ -475,6 +491,7 @@ int main(int argc, char **argv)
 			SDL_GL_SwapWindow(g_window);
 			if (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED)
 				SDL_Delay(50);
+			frame_pace();
 		}
 	}
 	ImGui_ImplOpenGL3_Shutdown();

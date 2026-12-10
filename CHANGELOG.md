@@ -27,6 +27,15 @@ below were built and tried on the way; none of them was released.
   to 256 pixels).
 - The README says where to get it and links the docs' guide,
   [A dungeon from pieces](https://rq-modding.github.io/rq-modding-docs/guide/map-editor).
+- **Fewer frames, and a word when another GPU shows them.** While something moved the window drew
+  as many frames as it could, about 290 a second where VSync is not held. Windows draws an OpenGL
+  program on its main display's GPU, so on a monitor another GPU drives each frame is copied from
+  one GPU to the other, and many frames there mean long delays. Now, through Rance Browser's
+  `frame.c`, it draws 60 frames a second at most, and the status line says **Frames copied between
+  GPUs** when another GPU shows the window's monitor, its tip naming both GPUs and what to do. After
+  the last event a still window keeps drawing 36 frames (0.6 s) before it waits: its 8 frames had
+  ended before Dear ImGui's tooltip delays. `--display N` opens the window, or a `--shot`, on
+  monitor N.
 
 ## 0.7.0 (not released)
 

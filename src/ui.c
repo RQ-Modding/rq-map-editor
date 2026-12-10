@@ -1516,6 +1516,13 @@ static void top_bar(void)
 			snprintf(line + k, sizeof line - k, " (outside the game's 30 by 30 square)");
 		}
 	}
+	char copied[80], why[900];
+	if (frame_copied(copied, sizeof copied, why, sizeof why)) {
+		igTextColored(colv(C_WARN), "%s", copied);
+		if (igIsItemHovered(ImGuiHoveredFlags_DelayShort))
+			igSetTooltip("%s", why);
+		igSameLine(0, S(16));
+	}
 	igTextColored(colv(C_DIM), "%s", line[0] ? line : UI.status[0] ? UI.status : " ");
 }
 
