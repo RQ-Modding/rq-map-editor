@@ -2,7 +2,7 @@
 
 Each version, newest first.
 
-## 1.0.0 (not released)
+## 1.0.0 (2026-12-21)
 
 The first release: in RQ MOD's package since 2.75.0 (`rq-map-editor.exe` in the game's `xsystem4`
 folder, beside `xsystem4.exe`), and as a zip of its own.
